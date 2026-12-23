@@ -1,0 +1,254 @@
+"use client";
+
+import React, { useEffect, useMemo, useState } from "react";
+import { ArrowDownLeft, ArrowUpRight, Loader2 } from "lucide-react";
+import { cn } from "@/lib/cn";
+import { apiFetch, generateIdempotencyKey } from "./api-client";
+import type { CashAccountItem, CategoryItem, TransactionType } from "./types";
+import { Button, Input, Label, Modal, Select, Textarea, useToast } from "./ui";
+
+interface TransactionModalProps {
+  open: boolean;
+  onClose: () => void;
+  orgId: string;
+  accounts: CashAccountItem[];
+  categories: CategoryItem[];
+  defaultType?: TransactionType;
+  onCreated: () => void;
+}
+
+function toLocalDateTimeInputValue(date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
+    date.getHours()
+  )}:${pad(date.getMinutes())}`;
+}
+
+export function TransactionModal({
+  open,
+  onClose,
+  orgId,
+  accounts,
+  categories,
+  defaultType = "INCOME",
+  onCreated,
+}: TransactionModalProps) {
+  const { toast } = useToast();
+  const [type, setType] = useState<TransactionType>(defaultType);
+  const [accountId, setAccountId] = useState("");
+  const [categoryId, setCategoryId] = useState("");
+  const [amount, setAmount] = useState("");
+  const [description, setDescription] = useState("");
+  const [occurredAt, setOccurredAt] = useState(toLocalDateTimeInputValue());
+  const [idempotencyKey, setIdempotencyKey] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const activeAccounts = useMemo(
+    () => accounts.filter((a) => a.isActive !== false),
+    [accounts]
+  );
+
+  const filteredCategories = useMemo(
+    () => categories.filter((c) => c.type === type && c.isActive !== false),
+    [categories, type]
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    setType(defaultType);
+    setAmount("");
+    setDescription("");
+    setOccurredAt(toLocalDateTimeInputValue());
+    setIdempotencyKey(generateIdempotencyKey("tx"));
+    setError(null);
+    setAccountId(activeAccounts[0]?.id ?? "");
+  }, [open, defaultType, activeAccounts]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (categoryId && !filteredCategories.some((c) => c.id === categoryId)) {
+      setCategoryId("");
+    }
+  }, [open, filteredCategories, categoryId]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+
+    if (!accountId) {
+      setError("Pilih rekening terlebih dahulu.");
+      return;
+    }
+
+    const cleanedAmount = amount.trim().replace(",", ".");
+    if (!/^\d+(\.\d{1,2})?$/.test(cleanedAmount) || cleanedAmount === "0" || cleanedAmount === "0.00") {
+      setError("Nominal harus berupa angka positif (maksimal 2 desimal).");
+      return;
+    }
+
+    if (!description.trim()) {
+      setError("Keterangan transaksi wajib diisi.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const isoDate = occurredAt ? new Date(occurredAt).toISOString() : new Date().toISOString();
+      await apiFetch(`/api/v1/organizations/${orgId}/transactions`, {
+        method: "POST",
+        idempotencyKey: idempotencyKey || generateIdempotencyKey("tx"),
+        body: {
+          accountId,
+          categoryId: categoryId || null,
+          type,
+          amount: cleanedAmount,
+          description: description.trim(),
+          occurredAt: isoDate,
+        },
+      });
+      toast("Transaksi berhasil dicatat ke ledger.", "success");
+      onCreated();
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Gagal mencatat transaksi.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Catat Transaksi Baru"
+      description="Transaksi dicatat secara atomik sebagai ledger POSTED dengan sumber WEB."
+    >
+      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+        {/* Type Toggle */}
+        <div className="grid grid-cols-2 gap-2 rounded-lg border border-[#242429] bg-[#0B0B0E] p-1">
+          <button
+            type="button"
+            onClick={() => setType("INCOME")}
+            className={cn(
+              "flex h-9 items-center justify-center gap-2 rounded-md text-xs font-semibold transition-all cursor-pointer",
+              type === "INCOME"
+                ? "border border-[#22C55E]/40 bg-[#22C55E]/15 text-[#4ADE80]"
+                : "text-zinc-400 hover:text-zinc-200"
+            )}
+          >
+            <ArrowDownLeft className="h-3.5 w-3.5" />
+            Pemasukan (INCOME)
+          </button>
+          <button
+            type="button"
+            onClick={() => setType("EXPENSE")}
+            className={cn(
+              "flex h-9 items-center justify-center gap-2 rounded-md text-xs font-semibold transition-all cursor-pointer",
+              type === "EXPENSE"
+                ? "border border-[#F43F5E]/40 bg-[#F43F5E]/15 text-[#FB7185]"
+                : "text-zinc-400 hover:text-zinc-200"
+            )}
+          >
+            <ArrowUpRight className="h-3.5 w-3.5" />
+            Pengeluaran (EXPENSE)
+          </button>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <Label htmlFor="tx-account">Rekening</Label>
+            <Select
+              id="tx-account"
+              value={accountId}
+              onChange={(e) => setAccountId(e.target.value)}
+              required
+            >
+              <option value="">Pilih rekening...</option>
+              {activeAccounts.map((acc) => (
+                <option key={acc.id} value={acc.id}>
+                  {acc.name} ({acc.type})
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div>
+            <Label htmlFor="tx-category">Kategori</Label>
+            <Select
+              id="tx-category"
+              value={categoryId}
+              onChange={(e) => setCategoryId(e.target.value)}
+            >
+              <option value="">Tanpa kategori</option>
+              {filteredCategories.map((cat) => (
+                <option key={cat.id} value={cat.id}>
+                  {cat.name}
+                </option>
+              ))}
+            </Select>
+          </div>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <Label htmlFor="tx-amount">Nominal (IDR)</Label>
+            <Input
+              id="tx-amount"
+              inputMode="decimal"
+              placeholder="150000.00"
+              className="font-mono tabular-nums"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              required
+            />
+          </div>
+          <div>
+            <Label htmlFor="tx-date">Tanggal & Waktu</Label>
+            <Input
+              id="tx-date"
+              type="datetime-local"
+              className="font-mono text-xs"
+              value={occurredAt}
+              onChange={(e) => setOccurredAt(e.target.value)}
+              required
+            />
+          </div>
+        </div>
+
+        <div>
+          <Label htmlFor="tx-desc">Keterangan</Label>
+          <Textarea
+            id="tx-desc"
+            placeholder="Contoh: Iuran anggota bulan berjalan..."
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            required
+          />
+        </div>
+
+        <div className="rounded-lg border border-[#242429] bg-[#0B0B0E] px-3 py-2">
+          <div className="flex items-center justify-between text-[10px] font-mono text-zinc-500">
+            <span>IDEMPOTENCY-KEY</span>
+            <span className="truncate pl-3 text-zinc-400">{idempotencyKey}</span>
+          </div>
+        </div>
+
+        {error && (
+          <div className="rounded-lg border border-[#F43F5E]/40 bg-[#F43F5E]/10 px-3 py-2 text-xs text-[#FB7185]">
+            {error}
+          </div>
+        )}
+
+        <div className="flex items-center justify-end gap-2 pt-2">
+          <Button variant="secondary" onClick={onClose} disabled={submitting}>
+            Batal
+          </Button>
+          <Button type="submit" disabled={submitting || activeAccounts.length === 0}>
+            {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            Simpan Transaksi
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}

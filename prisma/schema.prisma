@@ -1,0 +1,343 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DATABASE_URL_UNPOOLED")
+}
+
+enum MemberRole {
+  OWNER
+  ADMIN
+  TREASURER
+  VIEWER
+}
+
+enum MemberStatus {
+  ACTIVE
+  INACTIVE
+  INVITED
+}
+
+enum CashAccountType {
+  CASH
+  BANK
+  EWALLET
+}
+
+enum TransactionType {
+  INCOME
+  EXPENSE
+}
+
+enum TransactionStatus {
+  POSTED
+  VOIDED
+}
+
+enum TransactionSource {
+  WEB
+  WHATSAPP
+  CSV_IMPORT
+}
+
+enum DraftStatus {
+  PENDING
+  CONFIRMED
+  EXPIRED
+  CANCELLED
+}
+
+enum RevisionAction {
+  CREATED
+  METADATA_UPDATED
+  VOIDED
+  REVERSED
+}
+
+enum AuditActorType {
+  USER
+  SYSTEM
+}
+
+enum ImportJobStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  email        String   @unique
+  name         String
+  passwordHash String?
+  clerkUserId  String?  @unique
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  memberships     OrganizationMember[]
+  invitationsSent OrganizationInvitation[] @relation("InvitedByUser")
+  auditLogs       AuditLog[]
+}
+
+model Organization {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String
+  slug      String   @unique
+  currency  String   @default("IDR")
+  timezone  String   @default("Asia/Jakarta")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  members         OrganizationMember[]
+  invitations     OrganizationInvitation[]
+  accounts        CashAccount[]
+  categories      Category[]
+  transactions    CashTransaction[]
+  drafts          TransactionDraft[]
+  revisions       TransactionRevision[]
+  settings        OrganizationSetting[]
+  auditLogs       AuditLog[]
+  idempotencyKeys ApiIdempotency[]
+  importJobs      ImportJob[]
+}
+
+model OrganizationMember {
+  id             String       @id @default(uuid()) @db.Uuid
+  organizationId String       @db.Uuid
+  userId         String       @db.Uuid
+  role           MemberRole
+  status         MemberStatus @default(ACTIVE)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  organization        Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user                User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdTransactions CashTransaction[]     @relation("TransactionCreator")
+  voidedTransactions  CashTransaction[]     @relation("TransactionVoider")
+  createdDrafts       TransactionDraft[]    @relation("DraftCreator")
+  revisions           TransactionRevision[] @relation("RevisionActor")
+  importJobs          ImportJob[]           @relation("ImportJobCreator")
+
+  @@unique([organizationId, userId])
+  @@index([userId, status])
+}
+
+model OrganizationInvitation {
+  id              String     @id @default(uuid()) @db.Uuid
+  organizationId  String     @db.Uuid
+  email           String
+  role            MemberRole
+  tokenHash       String     @unique
+  expiresAt       DateTime
+  acceptedAt      DateTime?
+  invitedByUserId String     @db.Uuid
+  createdAt       DateTime   @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  invitedBy    User         @relation("InvitedByUser", fields: [invitedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, email])
+}
+
+model CashAccount {
+  id             String          @id @default(uuid()) @db.Uuid
+  organizationId String          @db.Uuid
+  name           String
+  type           CashAccountType
+  openingBalance Decimal         @db.Decimal(18, 2)
+  openingDate    DateTime
+  isActive       Boolean         @default(true)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  transactions CashTransaction[]
+  drafts       TransactionDraft[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, isActive])
+}
+
+model Category {
+  id             String          @id @default(uuid()) @db.Uuid
+  organizationId String          @db.Uuid
+  name           String
+  type           TransactionType
+  isActive       Boolean         @default(true)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  transactions CashTransaction[]
+  drafts       TransactionDraft[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, type, isActive])
+}
+
+model CashTransaction {
+  id                      String            @id @default(uuid()) @db.Uuid
+  organizationId          String            @db.Uuid
+  accountId               String            @db.Uuid
+  categoryId              String?           @db.Uuid
+  type                    TransactionType
+  amount                  Decimal           @db.Decimal(18, 2)
+  description             String
+  occurredAt              DateTime
+  status                  TransactionStatus @default(POSTED)
+  source                  TransactionSource @default(WEB)
+  createdByUserId         String            @db.Uuid
+  voidedAt                DateTime?
+  voidReason              String?
+  voidedByUserId          String?           @db.Uuid
+  reversalOfTransactionId String?           @unique @db.Uuid
+  createdAt               DateTime          @default(now())
+  updatedAt               DateTime          @updatedAt
+
+  organization Organization          @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  account      CashAccount           @relation(fields: [organizationId, accountId], references: [organizationId, id], onDelete: Restrict)
+  category     Category?             @relation(fields: [organizationId, categoryId], references: [organizationId, id], onDelete: Restrict)
+  createdBy    OrganizationMember    @relation("TransactionCreator", fields: [organizationId, createdByUserId], references: [organizationId, userId], onDelete: Restrict)
+  voidedBy     OrganizationMember?   @relation("TransactionVoider", fields: [organizationId, voidedByUserId], references: [organizationId, userId], onDelete: Restrict)
+  reversalOf   CashTransaction?      @relation("TransactionReversal", fields: [organizationId, reversalOfTransactionId], references: [organizationId, id], onDelete: Restrict)
+  reversedBy   CashTransaction?      @relation("TransactionReversal")
+  revisions    TransactionRevision[]
+  sourceDraft  TransactionDraft?     @relation("DraftPostedTransaction")
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, reversalOfTransactionId])
+  @@index([organizationId, occurredAt(sort: Desc)])
+  @@index([organizationId, accountId, occurredAt(sort: Desc)])
+  @@index([organizationId, status, occurredAt(sort: Desc)])
+  @@index([organizationId, categoryId])
+}
+
+model TransactionDraft {
+  id                    String          @id @default(uuid()) @db.Uuid
+  organizationId        String          @db.Uuid
+  accountId             String?         @db.Uuid
+  categoryId            String?         @db.Uuid
+  type                  TransactionType
+  amount                Decimal         @db.Decimal(18, 2)
+  description           String
+  occurredAt            DateTime?
+  status                DraftStatus     @default(PENDING)
+  confirmationTokenHash String?
+  expiresAt             DateTime
+  createdByUserId       String          @db.Uuid
+  postedTransactionId   String?         @unique @db.Uuid
+  createdAt             DateTime        @default(now())
+  updatedAt             DateTime        @updatedAt
+
+  organization      Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  account           CashAccount?       @relation(fields: [organizationId, accountId], references: [organizationId, id], onDelete: Restrict)
+  category          Category?          @relation(fields: [organizationId, categoryId], references: [organizationId, id], onDelete: Restrict)
+  createdBy         OrganizationMember @relation("DraftCreator", fields: [organizationId, createdByUserId], references: [organizationId, userId], onDelete: Restrict)
+  postedTransaction CashTransaction?   @relation("DraftPostedTransaction", fields: [organizationId, postedTransactionId], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([organizationId, postedTransactionId])
+  @@index([organizationId, status, expiresAt])
+}
+
+model TransactionRevision {
+  id             String         @id @default(uuid()) @db.Uuid
+  organizationId String         @db.Uuid
+  transactionId  String         @db.Uuid
+  action         RevisionAction
+  actorUserId    String         @db.Uuid
+  reason         String?
+  beforeJson     Json?
+  afterJson      Json?
+  createdAt      DateTime       @default(now())
+
+  organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  transaction  CashTransaction    @relation(fields: [organizationId, transactionId], references: [organizationId, id], onDelete: Restrict)
+  actor        OrganizationMember @relation("RevisionActor", fields: [organizationId, actorUserId], references: [organizationId, userId], onDelete: Restrict)
+
+  @@index([organizationId, transactionId, createdAt(sort: Desc)])
+}
+
+model OrganizationSetting {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  key            String
+  value          Json
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, key])
+}
+
+model AuditLog {
+  id             String         @id @default(uuid()) @db.Uuid
+  organizationId String         @db.Uuid
+  actorType      AuditActorType
+  actorUserId    String?        @db.Uuid
+  action         String
+  entityType     String
+  entityId       String
+  metadata       Json?
+  requestId      String?
+  createdAt      DateTime       @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  actor        User?        @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt(sort: Desc)])
+}
+
+model ApiIdempotency {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  scope          String
+  key            String
+  requestHash    String?
+  responseStatus Int
+  responseBody   Json
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, scope, key])
+}
+
+model ImportJob {
+  id              String          @id @default(uuid()) @db.Uuid
+  organizationId  String          @db.Uuid
+  fileName        String
+  status          ImportJobStatus @default(PENDING)
+  totalRows       Int             @default(0)
+  successRows     Int             @default(0)
+  errorRows       Int             @default(0)
+  createdByUserId String          @db.Uuid
+  completedAt     DateTime?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy    OrganizationMember @relation("ImportJobCreator", fields: [organizationId, createdByUserId], references: [organizationId, userId], onDelete: Restrict)
+  errors       ImportRowError[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, createdAt(sort: Desc)])
+}
+
+model ImportRowError {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  importJobId    String   @db.Uuid
+  rowNumber      Int
+  rawData        Json?
+  errorMessage   String
+  createdAt      DateTime @default(now())
+
+  importJob ImportJob @relation(fields: [organizationId, importJobId], references: [organizationId, id], onDelete: Cascade)
+
+  @@index([organizationId, importJobId, rowNumber])
+}

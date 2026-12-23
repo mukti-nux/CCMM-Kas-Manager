@@ -1,0 +1,8 @@
+allowBuilds:
+  '@prisma/client': true
+  '@prisma/engines': true
+  prisma: true
+  esbuild: true
+minimumReleaseAgeExclude:
+  - '@neon/config@1.19.0'
+  - '@neon/env@2.1.32'
