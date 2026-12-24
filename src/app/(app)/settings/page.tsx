@@ -145,6 +145,7 @@ export default function SettingsPage() {
       toast(`${kind === "logo" ? "Logo" : "Favicon"} organisasi diperbarui.`, "success");
       setAssetVersion((v) => v + 1);
       await loadSettings();
+      await refreshMe();
     } catch (err) {
       toast(err instanceof Error ? err.message : `Gagal mengunggah ${kind}.`, "error");
     } finally {
@@ -274,39 +275,84 @@ export default function SettingsPage() {
             </form>
 
             <div className="mt-5 grid gap-3 sm:grid-cols-2">
-              <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-[#32323A] bg-[#0B0B0E] px-3 py-3 text-xs font-medium text-zinc-200 transition-colors hover:border-[#FACC15]/50 hover:text-[#FACC15]">
-                {uploadingAsset === "logo" ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <ImagePlus className="h-4 w-4 text-[#FACC15]" />
-                )}
-                Upload Logo
-                <input
-                  key={`logo-${assetVersion}`}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  className="hidden"
-                  disabled={uploadingAsset !== null}
-                  onChange={(e) => void handleBrandingUpload("logo", e)}
-                />
-              </label>
+              <div className="rounded-lg border border-[#242429] bg-[#0B0B0E] p-3">
+                <div className="mb-2.5 flex items-center gap-2.5">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[#242429] bg-[#141418]">
+                    {data.organization.hasLogo ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={`/api/public/branding/logo?org=${encodeURIComponent(data.organization.slug)}&v=${assetVersion}`}
+                        alt="Logo organisasi"
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <ImagePlus className="h-4 w-4 text-zinc-600" />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-zinc-200">Logo Organisasi</p>
+                    <p className="truncate font-mono text-[10px] text-zinc-400">
+                      {data.organization.logoFileName ?? "Belum ada file"}
+                    </p>
+                  </div>
+                </div>
+                <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-[#32323A] bg-[#111114] px-3 py-2 text-xs font-medium text-zinc-200 transition-colors hover:border-[#FACC15]/50 hover:text-[#FACC15]">
+                  {uploadingAsset === "logo" ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <ImagePlus className="h-4 w-4 text-[#FACC15]" />
+                  )}
+                  {data.organization.hasLogo ? "Ganti Logo" : "Upload Logo"}
+                  <input
+                    key={`logo-${assetVersion}`}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    className="hidden"
+                    disabled={uploadingAsset !== null}
+                    onChange={(e) => void handleBrandingUpload("logo", e)}
+                  />
+                </label>
+              </div>
 
-              <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-[#32323A] bg-[#0B0B0E] px-3 py-3 text-xs font-medium text-zinc-200 transition-colors hover:border-[#FACC15]/50 hover:text-[#FACC15]">
-                {uploadingAsset === "favicon" ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <ImagePlus className="h-4 w-4 text-[#FACC15]" />
-                )}
-                Upload Favicon
-                <input
-                  key={`fav-${assetVersion}`}
-                  type="file"
-                  accept="image/png,image/webp,image/jpeg"
-                  className="hidden"
-                  disabled={uploadingAsset !== null}
-                  onChange={(e) => void handleBrandingUpload("favicon", e)}
-                />
-              </label>
+              <div className="rounded-lg border border-[#242429] bg-[#0B0B0E] p-3">
+                <div className="mb-2.5 flex items-center gap-2.5">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[#242429] bg-[#141418]">
+                    {data.organization.hasFavicon || data.organization.hasLogo ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={`/api/public/branding/favicon?org=${encodeURIComponent(data.organization.slug)}&v=${assetVersion}`}
+                        alt="Favicon organisasi"
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <ImagePlus className="h-4 w-4 text-zinc-600" />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-zinc-200">Favicon Tab</p>
+                    <p className="truncate font-mono text-[10px] text-zinc-400">
+                      {data.organization.faviconFileName ??
+                        (data.organization.hasLogo ? "Fallback ke Logo" : "Belum ada file")}
+                    </p>
+                  </div>
+                </div>
+                <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-[#32323A] bg-[#111114] px-3 py-2 text-xs font-medium text-zinc-200 transition-colors hover:border-[#FACC15]/50 hover:text-[#FACC15]">
+                  {uploadingAsset === "favicon" ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <ImagePlus className="h-4 w-4 text-[#FACC15]" />
+                  )}
+                  {data.organization.hasFavicon ? "Ganti Favicon" : "Upload Favicon"}
+                  <input
+                    key={`fav-${assetVersion}`}
+                    type="file"
+                    accept="image/png,image/webp,image/jpeg"
+                    className="hidden"
+                    disabled={uploadingAsset !== null}
+                    onChange={(e) => void handleBrandingUpload("favicon", e)}
+                  />
+                </label>
+              </div>
             </div>
 
             {storageNotice && (

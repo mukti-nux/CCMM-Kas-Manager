@@ -16,6 +16,7 @@ export interface UserSummary {
   jobTitle?: string | null;
   bio?: string | null;
   avatarStorageKey?: string | null;
+  avatarFileName?: string | null;
   hasAvatar?: boolean;
 }
 
@@ -27,6 +28,8 @@ export interface OrganizationSummary {
   timezone: string;
   logoStorageKey?: string | null;
   faviconStorageKey?: string | null;
+  logoFileName?: string | null;
+  faviconFileName?: string | null;
   hasLogo?: boolean;
   hasFavicon?: boolean;
   role?: OrgRole;

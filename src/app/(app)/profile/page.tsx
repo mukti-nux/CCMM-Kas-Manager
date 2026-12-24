@@ -150,7 +150,7 @@ export default function ProfilePage() {
           {/* Avatar Card */}
           <Card className="flex flex-col items-center p-6 text-center">
             <div className="relative mb-4 h-28 w-28 overflow-hidden rounded-2xl border border-[#FACC15]/35 bg-[#18181C]">
-              {!avatarFailed ? (
+              {profile.hasAvatar && !avatarFailed ? (
                 <img
                   src={`/api/v1/me/avatar?v=${avatarVersion}`}
                   alt={profile.name}
@@ -188,6 +188,11 @@ export default function ProfilePage() {
               />
             </label>
             <p className="mt-2 text-[10px] text-zinc-500">JPG, PNG, atau WebP • Maks 5 MB</p>
+            {profile.avatarFileName && (
+              <p className="mt-1.5 max-w-full truncate rounded border border-[#242429] bg-[#0B0B0E] px-2 py-0.5 font-mono text-[10px] text-zinc-300">
+                File: {profile.avatarFileName}
+              </p>
+            )}
 
             {storageNotice && (
               <div className="mt-3 w-full rounded-lg border border-[#FACC15]/30 bg-[#FACC15]/10 p-2.5 text-left text-[11px] text-[#FDE047]">

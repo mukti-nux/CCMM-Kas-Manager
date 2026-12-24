@@ -66,13 +66,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const activeSlug = activeMembership?.organization.slug ?? null;
   const activeOrgName = activeMembership?.organization.name ?? "CCMM";
+  const activeHasLogo = Boolean(activeMembership?.organization.hasLogo);
+  const activeHasFavicon = Boolean(activeMembership?.organization.hasFavicon);
 
   useEffect(() => {
     setLogoFailed(false);
-  }, [activeSlug]);
+  }, [activeSlug, activeHasLogo]);
 
   useEffect(() => {
     if (!activeSlug || typeof document === "undefined") return;
+    document.title = `${activeOrgName} — Kas Manager`;
+    if (!activeHasFavicon && !activeHasLogo) return;
     let link = document.querySelector<HTMLLinkElement>('link[rel="icon"][data-org-favicon="true"]');
     if (!link) {
       link = document.createElement("link");
@@ -81,8 +85,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       document.head.appendChild(link);
     }
     link.href = `/api/public/branding/favicon?org=${encodeURIComponent(activeSlug)}`;
-    document.title = `${activeOrgName} — Kas Manager`;
-  }, [activeSlug, activeOrgName]);
+  }, [activeSlug, activeOrgName, activeHasFavicon, activeHasLogo]);
 
   const visibleNavItems = NAV_ITEMS.filter((item) => !item.adminOnly || canManageAdmin);
 
@@ -129,7 +132,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Brand */}
       <div className="flex h-16 items-center justify-between border-b border-[#242429] px-4">
         <Link href="/dashboard" onClick={() => setMobileOpen(false)} className="min-w-0">
-          {activeSlug && !logoFailed ? (
+          {activeSlug && activeHasLogo && !logoFailed ? (
             <div className="flex items-center gap-2.5 select-none">
               <img
                 src={`/api/public/branding/logo?org=${encodeURIComponent(activeSlug)}`}

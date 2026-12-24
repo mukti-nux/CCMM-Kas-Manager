@@ -40,6 +40,8 @@ export interface AuthMembershipSummary {
     slug: string;
     currency: string;
     timezone: string;
+    hasLogo: boolean;
+    hasFavicon: boolean;
   };
 }
 
@@ -318,6 +320,8 @@ export async function getUserWithMemberships(userId: string): Promise<{
               slug: true,
               currency: true,
               timezone: true,
+              logoStorageKey: true,
+              faviconStorageKey: true,
             },
           },
         },
@@ -336,7 +340,21 @@ export async function getUserWithMemberships(userId: string): Promise<{
       name: user.name,
       clerkUserId: user.clerkUserId,
     },
-    memberships: user.memberships,
+    memberships: user.memberships.map((m) => ({
+      id: m.id,
+      organizationId: m.organizationId,
+      role: m.role,
+      status: m.status,
+      organization: {
+        id: m.organization.id,
+        name: m.organization.name,
+        slug: m.organization.slug,
+        currency: m.organization.currency,
+        timezone: m.organization.timezone,
+        hasLogo: Boolean(m.organization.logoStorageKey),
+        hasFavicon: Boolean(m.organization.faviconStorageKey),
+      },
+    })),
   };
 }
 

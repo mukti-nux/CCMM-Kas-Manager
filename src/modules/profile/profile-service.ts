@@ -17,6 +17,16 @@ export const updateUserProfileSchema = z.object({
   bio: z.string().trim().max(500).nullable().optional(),
 });
 
+function extractFileNameFromStorageKey(key?: string | null): string | null {
+  if (!key) return null;
+  const base = key.split("/").pop() ?? "";
+  const stripped = base.replace(
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-/i,
+    ""
+  );
+  return stripped || base || null;
+}
+
 export async function getUserProfile(userId: string) {
   const user = await prisma.user.findUnique({
     where: { id: userId },
@@ -46,6 +56,7 @@ export async function getUserProfile(userId: string) {
     jobTitle: user.jobTitle,
     bio: user.bio,
     hasAvatar: Boolean(user.avatarStorageKey),
+    avatarFileName: extractFileNameFromStorageKey(user.avatarStorageKey),
     avatarUrl: user.avatarStorageKey ? "/api/v1/me/avatar" : null,
     clerkUserId: user.clerkUserId,
     createdAt: user.createdAt.toISOString(),

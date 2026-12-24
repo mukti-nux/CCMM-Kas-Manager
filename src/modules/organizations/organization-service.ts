@@ -496,6 +496,15 @@ export async function getOrganizationSettings(ctx: TenantContext) {
   const hasLogo = Boolean(orgBranding?.logoStorageKey);
   const hasFavicon = Boolean(orgBranding?.faviconStorageKey);
   const encodedSlug = encodeURIComponent(ctx.organization.slug);
+  const extractFileName = (key?: string | null): string | null => {
+    if (!key) return null;
+    const base = key.split("/").pop() ?? "";
+    const stripped = base.replace(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-/i,
+      ""
+    );
+    return stripped || base || null;
+  };
 
   return {
     organization: {
@@ -505,8 +514,10 @@ export async function getOrganizationSettings(ctx: TenantContext) {
       currency: ctx.organization.currency,
       timezone: ctx.organization.timezone,
       hasLogo,
+      logoFileName: extractFileName(orgBranding?.logoStorageKey),
       logoUrl: hasLogo ? `/api/public/branding/logo?org=${encodedSlug}` : null,
       hasFavicon,
+      faviconFileName: extractFileName(orgBranding?.faviconStorageKey),
       faviconUrl:
         hasFavicon || hasLogo
           ? `/api/public/branding/favicon?org=${encodedSlug}`
