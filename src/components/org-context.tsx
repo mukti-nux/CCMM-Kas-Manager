@@ -78,9 +78,19 @@ export function OrgProvider({ children }: { children: React.ReactNode }) {
     try {
       await apiFetch("/api/v1/auth/logout", { method: "POST" });
     } catch {
-      // proceed to login even if cookie already expired
+      // proceed to logout Clerk and redirect even if local cookie already expired
     }
     if (typeof window !== "undefined") {
+      try {
+        const clerkGlobal = (window as unknown as {
+          Clerk?: { signOut?: () => Promise<void> };
+        }).Clerk;
+        if (clerkGlobal?.signOut) {
+          await clerkGlobal.signOut();
+        }
+      } catch {
+        // ignore if Clerk is not initialized
+      }
       window.localStorage.removeItem(ACTIVE_ORG_STORAGE_KEY);
     }
     setUser(null);

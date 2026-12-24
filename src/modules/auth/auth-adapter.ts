@@ -234,30 +234,29 @@ async function resolveClerkUser(): Promise<AuthUser | null> {
 }
 
 export async function getCurrentUser(request?: Request): Promise<AuthUser | null> {
-  if (isClerkConfigured()) {
-    const clerkUser = await resolveClerkUser();
-    if (clerkUser) {
-      return clerkUser;
+  // Check explicitly issued HMAC-signed local session cookie first (set by email/password login,
+  // cleared on logout) so switching to a local account is never shadowed by a leftover Clerk cookie.
+  const session = await getSessionPayload(request);
+  if (session) {
+    const localUser = await prisma.user.findUnique({
+      where: { id: session.userId },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        clerkUserId: true,
+      },
+    });
+    if (localUser) {
+      return localUser;
     }
   }
 
-  // Fallback to verified HMAC-signed local session cookie (issued only after bcrypt password verification).
-  const session = await getSessionPayload(request);
-  if (!session) {
-    return null;
+  if (isClerkConfigured()) {
+    return resolveClerkUser();
   }
 
-  const user = await prisma.user.findUnique({
-    where: { id: session.userId },
-    select: {
-      id: true,
-      email: true,
-      name: true,
-      clerkUserId: true,
-    },
-  });
-
-  return user;
+  return null;
 }
 
 export async function requireAuthenticatedUser(request?: Request): Promise<AuthUser> {
