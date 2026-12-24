@@ -7,10 +7,13 @@ import {
   ChevronRight,
   Download,
   Edit3,
+  FileText,
   Loader2,
+  Paperclip,
   Plus,
   RotateCcw,
   Search,
+  Trash2,
 } from "lucide-react";
 import {
   apiFetch,
@@ -21,9 +24,12 @@ import {
 import { useOrg } from "@/components/org-context";
 import { TransactionModal } from "@/components/transaction-modal";
 import type {
+  AttachmentKind,
   CashAccountItem,
   CashTransactionItem,
   CategoryItem,
+  EventItem,
+  TransactionAttachmentItem,
   TransactionListData,
 } from "@/components/types";
 import {
@@ -35,6 +41,7 @@ import {
   Input,
   Label,
   Modal,
+  MonoBadge,
   PageHeader,
   Select,
   Skeleton,
@@ -53,6 +60,7 @@ export default function TransactionsPage() {
   const [items, setItems] = useState<CashTransactionItem[]>([]);
   const [accounts, setAccounts] = useState<CashAccountItem[]>([]);
   const [categories, setCategories] = useState<CategoryItem[]>([]);
+  const [events, setEvents] = useState<EventItem[]>([]);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
@@ -86,6 +94,8 @@ export default function TransactionsPage() {
   const [reverseOpen, setReverseOpen] = useState(false);
   const [reverseReason, setReverseReason] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
+  const [uploadingAttKind, setUploadingAttKind] = useState<AttachmentKind | null>(null);
+  const [attStorageNotice, setAttStorageNotice] = useState<string | null>(null);
 
   const buildQueryString = useCallback(
     (includePage = true) => {
@@ -109,16 +119,20 @@ export default function TransactionsPage() {
   const loadMetadata = useCallback(async () => {
     if (!activeOrgId) return;
     try {
-      const [accs, cats] = await Promise.all([
+      const [accs, cats, evs] = await Promise.all([
         apiFetch<CashAccountItem[] | { items: CashAccountItem[] }>(
           `/api/v1/organizations/${activeOrgId}/accounts`
         ),
         apiFetch<CategoryItem[] | { items: CategoryItem[] }>(
           `/api/v1/organizations/${activeOrgId}/categories`
         ),
+        apiFetch<EventItem[] | { items: EventItem[] }>(
+          `/api/v1/organizations/${activeOrgId}/events`
+        ).catch(() => ({ items: [] })),
       ]);
       setAccounts(Array.isArray(accs) ? accs : accs?.items ?? []);
       setCategories(Array.isArray(cats) ? cats : cats?.items ?? []);
+      setEvents(Array.isArray(evs) ? evs : evs?.items ?? []);
     } catch {
       // handled in main loader
     }
@@ -261,6 +275,72 @@ export default function TransactionsPage() {
       setActionError(err instanceof Error ? err.message : "Gagal melakukan reversal transaksi.");
     } finally {
       setActionBusy(false);
+    }
+  };
+
+  const handleAttachmentUpload = async (
+    kind: AttachmentKind,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !activeOrgId || !selectedTx) return;
+
+    if (file.size > 5 * 1024 * 1024) {
+      toast("Ukuran file maksimal 5 MB.", "error");
+      return;
+    }
+
+    setUploadingAttKind(kind);
+    setAttStorageNotice(null);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("kind", kind);
+      const res = await fetch(
+        `/api/v1/organizations/${activeOrgId}/transactions/${selectedTx.id}/attachments`,
+        {
+          method: "POST",
+          credentials: "include",
+          body: formData,
+        }
+      );
+      const payload = (await res.json()) as {
+        success: boolean;
+        error?: { code?: string; message?: string };
+      };
+      if (!res.ok || !payload.success) {
+        const msg = payload.error?.message ?? "Gagal mengunggah lampiran.";
+        if (res.status === 503 || payload.error?.code === "STORAGE_NOT_CONFIGURED") {
+          setAttStorageNotice(msg);
+          toast("Storage S3/R2 belum dikonfigurasi.", "info");
+          return;
+        }
+        throw new Error(msg);
+      }
+      toast(
+        kind === "RECEIPT" ? "Foto nota berhasil diunggah." : "Foto barang berhasil diunggah.",
+        "success"
+      );
+      await openDetail(selectedTx);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Gagal mengunggah lampiran.", "error");
+    } finally {
+      setUploadingAttKind(null);
+    }
+  };
+
+  const handleDeleteAttachment = async (att: TransactionAttachmentItem) => {
+    if (!activeOrgId || !selectedTx) return;
+    try {
+      await apiFetch(
+        `/api/v1/organizations/${activeOrgId}/transactions/${selectedTx.id}/attachments/${att.id}`,
+        { method: "DELETE" }
+      );
+      toast("Lampiran berhasil dihapus.", "success");
+      await openDetail(selectedTx);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Gagal menghapus lampiran.", "error");
     }
   };
 
@@ -587,6 +667,121 @@ export default function TransactionsPage() {
                 <p className="font-mono text-[10px] uppercase text-zinc-500">Sumber</p>
                 <p className="mt-0.5 font-mono text-zinc-200">{selectedTx.source}</p>
               </div>
+              {selectedTx.event && (
+                <div>
+                  <p className="font-mono text-[10px] uppercase text-zinc-500">Event</p>
+                  <p className="mt-0.5 font-medium text-[#FACC15]">{selectedTx.event.name}</p>
+                </div>
+              )}
+              {selectedTx.quantity && (
+                <div>
+                  <p className="font-mono text-[10px] uppercase text-zinc-500">Qty / Satuan</p>
+                  <p className="mt-0.5 font-mono text-zinc-200">
+                    {selectedTx.quantity} {selectedTx.unit ?? ""}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {/* Attachments Section (Foto Nota & Foto Barang) */}
+            <div className="space-y-3 border-t border-[#242429] pt-4">
+              <div className="flex items-center justify-between">
+                <p className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-zinc-500">
+                  <Paperclip className="h-3.5 w-3.5" />
+                  Lampiran Nota &amp; Barang ({selectedTx.attachments?.length ?? 0})
+                </p>
+              </div>
+
+              {canWriteFinance && !isVoided && (
+                <div className="flex flex-wrap gap-2">
+                  <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-[#242429] bg-[#18181C] px-3 text-[11px] font-medium text-zinc-200 hover:border-[#FACC15]/50 hover:text-[#FACC15]">
+                    {uploadingAttKind === "RECEIPT" ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Plus className="h-3.5 w-3.5" />
+                    )}
+                    Upload Foto Nota
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,application/pdf"
+                      className="hidden"
+                      disabled={uploadingAttKind !== null}
+                      onChange={(e) => void handleAttachmentUpload("RECEIPT", e)}
+                    />
+                  </label>
+                  <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-[#242429] bg-[#18181C] px-3 text-[11px] font-medium text-zinc-200 hover:border-[#FACC15]/50 hover:text-[#FACC15]">
+                    {uploadingAttKind === "ITEM" ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Plus className="h-3.5 w-3.5" />
+                    )}
+                    Upload Foto Barang
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      className="hidden"
+                      disabled={uploadingAttKind !== null}
+                      onChange={(e) => void handleAttachmentUpload("ITEM", e)}
+                    />
+                  </label>
+                </div>
+              )}
+
+              {attStorageNotice && (
+                <div className="rounded-lg border border-[#FACC15]/30 bg-[#FACC15]/10 px-3 py-2 text-[11px] text-[#FDE047]">
+                  {attStorageNotice}
+                </div>
+              )}
+
+              {selectedTx.attachments && selectedTx.attachments.length > 0 && (
+                <div className="grid grid-cols-2 gap-2.5">
+                  {selectedTx.attachments.map((att) => {
+                    const url = `/api/v1/organizations/${activeOrgId}/transactions/${selectedTx.id}/attachments/${att.id}`;
+                    const isPdf = att.mimeType === "application/pdf";
+                    return (
+                      <div
+                        key={att.id}
+                        className="overflow-hidden rounded-lg border border-[#242429] bg-[#0D0D10]"
+                      >
+                        <a
+                          href={url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex h-24 items-center justify-center bg-[#09090B]"
+                        >
+                          {isPdf ? (
+                            <div className="flex flex-col items-center gap-1 text-zinc-400">
+                              <FileText className="h-6 w-6" />
+                              <span className="font-mono text-[9px]">PDF</span>
+                            </div>
+                          ) : (
+                            <img
+                              src={url}
+                              alt={att.originalName}
+                              className="h-full w-full object-cover"
+                            />
+                          )}
+                        </a>
+                        <div className="flex items-center justify-between gap-1 px-2 py-1.5">
+                          <MonoBadge className="border-[#242429] bg-[#18181C] text-[9px] text-zinc-400">
+                            {att.kind}
+                          </MonoBadge>
+                          {canWriteFinance && (
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteAttachment(att)}
+                              className="rounded p-1 text-zinc-500 hover:bg-[#F43F5E]/15 hover:text-[#FB7185] cursor-pointer"
+                              aria-label="Hapus lampiran"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {isVoided && (
@@ -700,6 +895,7 @@ export default function TransactionsPage() {
           orgId={activeOrgId}
           accounts={accounts}
           categories={categories}
+          events={events}
           onCreated={() => void loadTransactions()}
         />
       )}

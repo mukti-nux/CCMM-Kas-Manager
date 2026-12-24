@@ -1,11 +1,14 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Loader2, ShieldCheck, Sparkles, Terminal } from "lucide-react";
 import { apiFetch } from "@/components/api-client";
 import type { DevAccount } from "@/components/types";
 import { BrandMark, Button, Card, Input, Label, RoleBadge, Skeleton } from "@/components/ui";
+
+const CLERK_ENABLED = Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY);
 
 export default function LoginPage() {
   const router = useRouter();
@@ -99,6 +102,32 @@ export default function LoginPage() {
                 Kelola kas masuk, keluar, dan laporan multi-tenant secara aman dan teraudit.
               </p>
             </div>
+
+            {CLERK_ENABLED && (
+              <div className="mb-5 rounded-lg border border-[#FACC15]/40 bg-[#FACC15]/10 p-3.5">
+                <p className="text-xs font-medium text-[#FACC15]">
+                  Autentikasi Clerk sudah aktif
+                </p>
+                <p className="mt-1 text-[11px] text-zinc-300">
+                  Masuk atau daftar menggunakan akun Clerk terverifikasi Anda.
+                </p>
+                <div className="mt-3 flex gap-2">
+                  <Link
+                    href="/sign-in"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#FACC15] px-3 py-1.5 text-xs font-semibold text-[#09090B] transition-colors hover:bg-[#EAB308]"
+                  >
+                    Masuk dengan Clerk
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Link>
+                  <Link
+                    href="/sign-up"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#242429] bg-[#18181C] px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-[#FACC15]/40"
+                  >
+                    Daftar
+                  </Link>
+                </div>
+              </div>
+            )}
 
             <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
               <div>

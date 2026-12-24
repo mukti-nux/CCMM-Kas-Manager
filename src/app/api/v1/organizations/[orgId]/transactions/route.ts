@@ -21,6 +21,7 @@ export async function GET(request: Request, { params }: Params) {
     const limit = Number(url.searchParams.get("limit") ?? "20") || 20;
     const accountId = url.searchParams.get("accountId") || undefined;
     const categoryId = url.searchParams.get("categoryId") || undefined;
+    const eventId = url.searchParams.get("eventId") || undefined;
     const typeParam = url.searchParams.get("type");
     const statusParam = url.searchParams.get("status");
     const fromParam = url.searchParams.get("from");
@@ -43,6 +44,7 @@ export async function GET(request: Request, { params }: Params) {
       limit,
       accountId,
       categoryId,
+      eventId,
       type,
       status,
       from: from && !Number.isNaN(from.getTime()) ? from : undefined,

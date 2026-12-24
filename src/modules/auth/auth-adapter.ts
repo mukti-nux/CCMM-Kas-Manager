@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "crypto";
+import { auth as clerkAuth, currentUser as clerkCurrentUser } from "@clerk/nextjs/server";
 import bcrypt from "bcryptjs";
 import { cookies } from "next/headers";
 import { prisma } from "@/lib/db";
@@ -7,6 +8,12 @@ import { isDevLoginAllowed } from "@/lib/env";
 
 export const SESSION_COOKIE_NAME = "ccmm_session";
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
+
+export function isClerkConfigured(): boolean {
+  return Boolean(
+    process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY && process.env.CLERK_SECRET_KEY
+  );
+}
 
 export interface SessionPayload {
   userId: string;
@@ -168,7 +175,76 @@ export async function getSessionPayload(request?: Request): Promise<SessionPaylo
   return verifySessionToken(token);
 }
 
+async function resolveClerkUser(): Promise<AuthUser | null> {
+  const { isAuthenticated, userId: clerkUserId } = await clerkAuth();
+  if (!isAuthenticated || !clerkUserId) {
+    return null;
+  }
+
+  const existingByClerk = await prisma.user.findUnique({
+    where: { clerkUserId },
+    select: {
+      id: true,
+      email: true,
+      name: true,
+      clerkUserId: true,
+    },
+  });
+  if (existingByClerk) {
+    return existingByClerk;
+  }
+
+  // First sign-in before webhook fires: link by email or auto-provision User row.
+  const clerkUser = await clerkCurrentUser();
+  if (!clerkUser) {
+    return null;
+  }
+
+  const primaryEmail =
+    clerkUser.emailAddresses.find((e) => e.id === clerkUser.primaryEmailAddressId)
+      ?.emailAddress ?? clerkUser.emailAddresses[0]?.emailAddress;
+  const email = primaryEmail?.trim().toLowerCase();
+  if (!email) {
+    return null;
+  }
+
+  const fullName = [clerkUser.firstName, clerkUser.lastName]
+    .filter(Boolean)
+    .join(" ")
+    .trim();
+  const displayName = fullName || email.split("@")[0] || "Pengguna";
+
+  const existingByEmail = await prisma.user.findUnique({
+    where: { email },
+    select: { id: true, name: true },
+  });
+
+  if (existingByEmail) {
+    return prisma.user.update({
+      where: { id: existingByEmail.id },
+      data: { clerkUserId, name: existingByEmail.name || displayName },
+      select: { id: true, email: true, name: true, clerkUserId: true },
+    });
+  }
+
+  return prisma.user.create({
+    data: { clerkUserId, email, name: displayName },
+    select: { id: true, email: true, name: true, clerkUserId: true },
+  });
+}
+
 export async function getCurrentUser(request?: Request): Promise<AuthUser | null> {
+  if (isClerkConfigured()) {
+    const clerkUser = await resolveClerkUser();
+    if (clerkUser) {
+      return clerkUser;
+    }
+    // Only fall back to local cookie when ALLOW_DEV_LOGIN is explicitly enabled in non-prod
+    if (!isDevLoginAllowed()) {
+      return null;
+    }
+  }
+
   const session = await getSessionPayload(request);
   if (!session) {
     return null;
@@ -354,9 +430,11 @@ export async function getDevAccounts() {
 }
 
 export function getAuthProviderInfo() {
+  const clerkActive = isClerkConfigured();
   return {
-    activeProvider: "local-session-adapter",
+    activeProvider: clerkActive ? "clerk" : "local-session-adapter",
     migrationTarget: "clerk",
+    clerkConfigured: clerkActive,
     devLoginEnabled: isDevLoginAllowed(),
   };
 }

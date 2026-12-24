@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { ArrowDownLeft, ArrowUpRight, Loader2 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { apiFetch, generateIdempotencyKey } from "./api-client";
-import type { CashAccountItem, CategoryItem, TransactionType } from "./types";
+import type { CashAccountItem, CategoryItem, EventItem, TransactionType } from "./types";
 import { Button, Input, Label, Modal, Select, Textarea, useToast } from "./ui";
 
 interface TransactionModalProps {
@@ -13,6 +13,8 @@ interface TransactionModalProps {
   orgId: string;
   accounts: CashAccountItem[];
   categories: CategoryItem[];
+  events?: EventItem[];
+  defaultEventId?: string;
   defaultType?: TransactionType;
   onCreated: () => void;
 }
@@ -30,6 +32,8 @@ export function TransactionModal({
   orgId,
   accounts,
   categories,
+  events = [],
+  defaultEventId = "",
   defaultType = "INCOME",
   onCreated,
 }: TransactionModalProps) {
@@ -37,6 +41,9 @@ export function TransactionModal({
   const [type, setType] = useState<TransactionType>(defaultType);
   const [accountId, setAccountId] = useState("");
   const [categoryId, setCategoryId] = useState("");
+  const [eventId, setEventId] = useState(defaultEventId);
+  const [quantity, setQuantity] = useState("");
+  const [unit, setUnit] = useState("");
   const [amount, setAmount] = useState("");
   const [description, setDescription] = useState("");
   const [occurredAt, setOccurredAt] = useState(toLocalDateTimeInputValue());
@@ -58,12 +65,15 @@ export function TransactionModal({
     if (!open) return;
     setType(defaultType);
     setAmount("");
+    setEventId(defaultEventId);
+    setQuantity("");
+    setUnit("");
     setDescription("");
     setOccurredAt(toLocalDateTimeInputValue());
     setIdempotencyKey(generateIdempotencyKey("tx"));
     setError(null);
     setAccountId(activeAccounts[0]?.id ?? "");
-  }, [open, defaultType, activeAccounts]);
+  }, [open, defaultType, defaultEventId, activeAccounts]);
 
   useEffect(() => {
     if (!open) return;
@@ -95,12 +105,16 @@ export function TransactionModal({
     setSubmitting(true);
     try {
       const isoDate = occurredAt ? new Date(occurredAt).toISOString() : new Date().toISOString();
+      const cleanedQty = quantity.trim().replace(",", ".");
       await apiFetch(`/api/v1/organizations/${orgId}/transactions`, {
         method: "POST",
         idempotencyKey: idempotencyKey || generateIdempotencyKey("tx"),
         body: {
           accountId,
           categoryId: categoryId || null,
+          eventId: eventId || null,
+          quantity: cleanedQty || null,
+          unit: unit.trim() || null,
           type,
           amount: cleanedAmount,
           description: description.trim(),
@@ -211,6 +225,46 @@ export function TransactionModal({
               value={occurredAt}
               onChange={(e) => setOccurredAt(e.target.value)}
               required
+            />
+          </div>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-3">
+          <div>
+            <Label htmlFor="tx-event">Event (opsional)</Label>
+            <Select
+              id="tx-event"
+              value={eventId}
+              onChange={(e) => setEventId(e.target.value)}
+            >
+              <option value="">Tanpa event</option>
+              {events
+                .filter((ev) => ev.status !== "ARCHIVED")
+                .map((ev) => (
+                  <option key={ev.id} value={ev.id}>
+                    {ev.name}
+                  </option>
+                ))}
+            </Select>
+          </div>
+          <div>
+            <Label htmlFor="tx-qty">Jumlah / Qty</Label>
+            <Input
+              id="tx-qty"
+              inputMode="decimal"
+              placeholder="Contoh: 2"
+              className="font-mono tabular-nums"
+              value={quantity}
+              onChange={(e) => setQuantity(e.target.value)}
+            />
+          </div>
+          <div>
+            <Label htmlFor="tx-unit">Satuan</Label>
+            <Input
+              id="tx-unit"
+              placeholder="pcs / dus / pak"
+              value={unit}
+              onChange={(e) => setUnit(e.target.value)}
             />
           </div>
         </div>

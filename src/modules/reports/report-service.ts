@@ -315,8 +315,11 @@ export async function getDashboardSummary(
           organizationId: true,
           accountId: true,
           categoryId: true,
+          eventId: true,
           type: true,
           amount: true,
+          quantity: true,
+          unit: true,
           description: true,
           occurredAt: true,
           status: true,
@@ -330,8 +333,24 @@ export async function getDashboardSummary(
           updatedAt: true,
           account: { select: { id: true, name: true, type: true } },
           category: { select: { id: true, name: true, type: true } },
+          event: { select: { id: true, name: true, status: true } },
           createdBy: {
-            select: { user: { select: { id: true, name: true, email: true } } },
+            select: {
+              user: {
+                select: { id: true, name: true, email: true, avatarStorageKey: true },
+              },
+            },
+          },
+          attachments: {
+            orderBy: { createdAt: "asc" },
+            select: {
+              id: true,
+              kind: true,
+              originalName: true,
+              mimeType: true,
+              sizeBytes: true,
+              createdAt: true,
+            },
           },
           reversedBy: { select: { id: true } },
         },

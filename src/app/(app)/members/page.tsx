@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Check, Copy, Loader2, UserPlus, Users } from "lucide-react";
+import { Check, Copy, Edit3, Loader2, UserPlus, Users } from "lucide-react";
 import { apiFetch, formatDateId } from "@/components/api-client";
 import { useOrg } from "@/components/org-context";
 import type { MemberItem, MemberStatus, OrgRole } from "@/components/types";
@@ -36,6 +36,11 @@ export default function MembersPage() {
   const [inviteError, setInviteError] = useState<string | null>(null);
   const [inviteResultToken, setInviteResultToken] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+
+  const [editingMember, setEditingMember] = useState<MemberItem | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editDivision, setEditDivision] = useState("");
+  const [savingMember, setSavingMember] = useState(false);
 
   const loadMembers = useCallback(async () => {
     if (!activeOrgId) return;
@@ -88,7 +93,7 @@ export default function MembersPage() {
 
   const handleUpdateMember = async (
     targetUserId: string,
-    patch: { role?: OrgRole; status?: MemberStatus }
+    patch: { role?: OrgRole; status?: MemberStatus; displayTitle?: string | null; division?: string | null }
   ) => {
     if (!activeOrgId) return;
     try {
@@ -96,10 +101,25 @@ export default function MembersPage() {
         method: "PATCH",
         body: patch,
       });
-      toast("Hak akses anggota diperbarui.", "success");
+      toast("Data anggota diperbarui.", "success");
       await loadMembers();
     } catch (err) {
       toast(err instanceof Error ? err.message : "Gagal memperbarui anggota.", "error");
+    }
+  };
+
+  const handleSaveMemberProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingMember) return;
+    setSavingMember(true);
+    try {
+      await handleUpdateMember(editingMember.userId, {
+        displayTitle: editTitle.trim() || null,
+        division: editDivision.trim() || null,
+      });
+      setEditingMember(null);
+    } finally {
+      setSavingMember(false);
     }
   };
 
@@ -205,6 +225,11 @@ export default function MembersPage() {
                         <p className="font-mono text-[11px] text-zinc-500">
                           {m.user?.email ?? m.email ?? "-"}
                         </p>
+                        {(m.displayTitle || m.division) && (
+                          <p className="mt-0.5 text-[11px] text-zinc-400">
+                            {[m.displayTitle, m.division].filter(Boolean).join(" • ")}
+                          </p>
+                        )}
                       </td>
                       <td className="px-4 py-3">
                         <RoleBadge role={m.role} />
@@ -217,6 +242,18 @@ export default function MembersPage() {
                       </td>
                       <td className="px-5 py-3">
                         <div className="flex items-center justify-end gap-2">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => {
+                              setEditingMember(m);
+                              setEditTitle(m.displayTitle ?? "");
+                              setEditDivision(m.division ?? "");
+                            }}
+                            title="Ubah jabatan / divisi"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                          </Button>
                           <Select
                             className="h-8 w-32 text-xs"
                             value={m.role}
@@ -255,6 +292,43 @@ export default function MembersPage() {
           </div>
         )}
       </Card>
+
+      <Modal
+        open={Boolean(editingMember)}
+        onClose={() => setEditingMember(null)}
+        title="Kustomisasi Jabatan & Divisi"
+        description={`Perbarui label tampilan untuk ${editingMember?.user?.name ?? editingMember?.name ?? "anggota"}.`}
+      >
+        <form onSubmit={(e) => void handleSaveMemberProfile(e)} className="space-y-4">
+          <div>
+            <Label htmlFor="mem-title">Jabatan Tampilan (displayTitle)</Label>
+            <Input
+              id="mem-title"
+              placeholder="Contoh: Bendahara 1"
+              value={editTitle}
+              onChange={(e) => setEditTitle(e.target.value)}
+            />
+          </div>
+          <div>
+            <Label htmlFor="mem-div">Divisi / Bidang</Label>
+            <Input
+              id="mem-div"
+              placeholder="Contoh: Keuangan & Logistik"
+              value={editDivision}
+              onChange={(e) => setEditDivision(e.target.value)}
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setEditingMember(null)}>
+              Batal
+            </Button>
+            <Button type="submit" disabled={savingMember}>
+              {savingMember && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              Simpan
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       <Modal
         open={inviteOpen}

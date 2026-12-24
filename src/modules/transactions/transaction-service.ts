@@ -8,7 +8,12 @@ import {
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { AppError, ERROR_CODES } from "@/lib/errors";
-import { formatMoneyString, isPositiveMoney } from "@/lib/money";
+import { formatMoneyString, isPositiveMoney, toDecimal } from "@/lib/money";
+import {
+  buildOrgStorageKey,
+  getStorageAdapter,
+  validateUploadFile,
+} from "@/lib/storage";
 import { writeAuditLog } from "@/modules/audit/audit-service";
 import { assertValidUuid, type TenantContext } from "@/modules/auth/tenant-guard";
 import { getAccountBalance } from "@/modules/balance/balance-service";
@@ -26,11 +31,32 @@ const positiveAmountSchema = z
   })
   .transform((val) => formatMoneyString(val));
 
+const optionalPositiveQuantitySchema = z
+  .union([z.string(), z.number(), z.null()])
+  .optional()
+  .transform((val) => {
+    if (val === undefined || val === null || String(val).trim() === "") {
+      return null;
+    }
+    return String(val).trim();
+  })
+  .refine(
+    (val) => val === null || /^\d+(\.\d{1,3})?$/.test(val),
+    "Jumlah (qty) harus berupa angka desimal valid (maksimal 3 desimal)."
+  )
+  .refine(
+    (val) => val === null || toDecimal(val).gt(0),
+    "Jumlah (qty) harus lebih besar dari 0."
+  );
+
 export const createTransactionSchema = z.object({
   accountId: z.string().uuid("accountId tidak valid."),
   categoryId: z.string().uuid("categoryId tidak valid.").nullable().optional(),
+  eventId: z.string().uuid("eventId tidak valid.").nullable().optional(),
   type: z.enum(["INCOME", "EXPENSE"]),
   amount: positiveAmountSchema,
+  quantity: optionalPositiveQuantitySchema,
+  unit: z.string().trim().max(32).nullable().optional(),
   description: z.string().trim().min(1, "Deskripsi wajib diisi.").max(500),
   occurredAt: z
     .string()
@@ -41,6 +67,9 @@ export const createTransactionSchema = z.object({
 
 export const updateTransactionMetadataSchema = z.object({
   categoryId: z.string().uuid("categoryId tidak valid.").nullable().optional(),
+  eventId: z.string().uuid("eventId tidak valid.").nullable().optional(),
+  quantity: optionalPositiveQuantitySchema,
+  unit: z.string().trim().max(32).nullable().optional(),
   description: z.string().trim().min(1, "Deskripsi wajib diisi.").max(500).optional(),
   occurredAt: z
     .string()
@@ -58,6 +87,7 @@ export interface ListTransactionsQuery {
   limit?: number;
   accountId?: string;
   categoryId?: string;
+  eventId?: string;
   type?: TransactionType;
   status?: TransactionStatus;
   from?: Date;
@@ -129,8 +159,11 @@ const TRANSACTION_LIST_SELECT = {
   organizationId: true,
   accountId: true,
   categoryId: true,
+  eventId: true,
   type: true,
   amount: true,
+  quantity: true,
+  unit: true,
   description: true,
   occurredAt: true,
   status: true,
@@ -156,11 +189,29 @@ const TRANSACTION_LIST_SELECT = {
       type: true,
     },
   },
+  event: {
+    select: {
+      id: true,
+      name: true,
+      status: true,
+    },
+  },
   createdBy: {
     select: {
       user: {
-        select: { id: true, name: true, email: true },
+        select: { id: true, name: true, email: true, avatarStorageKey: true },
       },
+    },
+  },
+  attachments: {
+    orderBy: { createdAt: "asc" },
+    select: {
+      id: true,
+      kind: true,
+      originalName: true,
+      mimeType: true,
+      sizeBytes: true,
+      createdAt: true,
     },
   },
   reversedBy: {
@@ -178,16 +229,35 @@ export function serializeTransaction(tx: SelectedTransaction) {
     organizationId: tx.organizationId,
     accountId: tx.accountId,
     categoryId: tx.categoryId,
+    eventId: tx.eventId,
     type: tx.type,
     amount: formatMoneyString(tx.amount.toString()),
+    quantity: tx.quantity ? tx.quantity.toString() : null,
+    unit: tx.unit,
     description: tx.description,
     occurredAt: tx.occurredAt.toISOString(),
     status: tx.status,
     source: tx.source,
     createdByUserId: tx.createdByUserId,
-    createdBy: tx.createdBy?.user ?? null,
+    createdBy: tx.createdBy?.user
+      ? {
+          id: tx.createdBy.user.id,
+          name: tx.createdBy.user.name,
+          email: tx.createdBy.user.email,
+          hasAvatar: Boolean(tx.createdBy.user.avatarStorageKey),
+        }
+      : null,
     account: tx.account,
     category: tx.category,
+    event: tx.event,
+    attachments: tx.attachments.map((a) => ({
+      id: a.id,
+      kind: a.kind,
+      originalName: a.originalName,
+      mimeType: a.mimeType,
+      sizeBytes: a.sizeBytes,
+      createdAt: a.createdAt.toISOString(),
+    })),
     voidedAt: tx.voidedAt ? tx.voidedAt.toISOString() : null,
     voidReason: tx.voidReason,
     voidedByUserId: tx.voidedByUserId,
@@ -210,6 +280,7 @@ export async function listTransactions(
     organizationId: ctx.organizationId,
     ...(query.accountId ? { accountId: query.accountId } : {}),
     ...(query.categoryId ? { categoryId: query.categoryId } : {}),
+    ...(query.eventId ? { eventId: query.eventId } : {}),
     ...(query.type ? { type: query.type } : {}),
     ...(query.status ? { status: query.status } : {}),
     ...(query.from || query.to
@@ -450,13 +521,33 @@ export async function createTransaction(
         }
       }
 
+      // Verify event belongs to this tenant if provided
+      if (input.eventId) {
+        const event = await tx.event.findFirst({
+          where: {
+            id: input.eventId,
+            organizationId: ctx.organizationId,
+          },
+          select: { id: true },
+        });
+        if (!event) {
+          throw new AppError(
+            ERROR_CODES.RESOURCE_NOT_FOUND,
+            "Event tidak ditemukan pada organisasi ini."
+          );
+        }
+      }
+
       const created = await tx.cashTransaction.create({
         data: {
           organizationId: ctx.organizationId,
           accountId: input.accountId,
           categoryId: input.categoryId ?? null,
+          eventId: input.eventId ?? null,
           type: input.type,
           amount: input.amount,
+          quantity: input.quantity ?? null,
+          unit: input.unit ?? null,
           description: input.description,
           occurredAt: occurredAtDate,
           status: "POSTED",
@@ -589,6 +680,9 @@ export async function updateTransactionMetadata(
 
   if (
     input.categoryId === undefined &&
+    input.eventId === undefined &&
+    input.quantity === undefined &&
+    input.unit === undefined &&
     input.description === undefined &&
     input.occurredAt === undefined
   ) {
@@ -641,10 +735,29 @@ export async function updateTransactionMetadata(
       }
     }
 
+    if (input.eventId) {
+      const event = await tx.event.findFirst({
+        where: {
+          id: input.eventId,
+          organizationId: ctx.organizationId,
+        },
+        select: { id: true },
+      });
+      if (!event) {
+        throw new AppError(
+          ERROR_CODES.RESOURCE_NOT_FOUND,
+          "Event tidak ditemukan pada organisasi ini."
+        );
+      }
+    }
+
     const updated = await tx.cashTransaction.update({
       where: { id: existing.id },
       data: {
         ...(input.categoryId !== undefined ? { categoryId: input.categoryId } : {}),
+        ...(input.eventId !== undefined ? { eventId: input.eventId } : {}),
+        ...(input.quantity !== undefined ? { quantity: input.quantity } : {}),
+        ...(input.unit !== undefined ? { unit: input.unit } : {}),
         ...(input.description !== undefined ? { description: input.description } : {}),
         ...(input.occurredAt !== undefined
           ? { occurredAt: new Date(input.occurredAt) }
@@ -942,4 +1055,194 @@ export async function reverseTransaction(
     }
     throw error;
   }
+}
+
+/**
+ * Uploads an attachment (RECEIPT or ITEM) for a transaction.
+ * Throws 503 STORAGE_NOT_CONFIGURED cleanly when S3/R2 env is unset.
+ */
+export async function createTransactionAttachment(
+  ctx: TenantContext,
+  transactionId: string,
+  kind: "RECEIPT" | "ITEM",
+  file: { name: string; type: string; size: number; arrayBuffer(): Promise<ArrayBuffer> },
+  requestId?: string
+) {
+  assertValidUuid(transactionId, "transactionId");
+  const validated = validateUploadFile(file, kind);
+
+  const existingTx = await prisma.cashTransaction.findFirst({
+    where: {
+      id: transactionId,
+      organizationId: ctx.organizationId,
+    },
+    select: { id: true },
+  });
+  if (!existingTx) {
+    throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Transaksi tidak ditemukan.");
+  }
+
+  const storage = getStorageAdapter();
+  const folder = kind === "RECEIPT" ? "receipts" : "items";
+  const storageKey = buildOrgStorageKey(ctx.organizationId, folder, validated.safeName);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+
+  // Throws 503 STORAGE_NOT_CONFIGURED if object storage is not configured
+  await storage.putObject({
+    key: storageKey,
+    body: bytes,
+    contentType: validated.mimeType,
+  });
+
+  const attachment = await prisma.$transaction(async (tx) => {
+    const created = await tx.transactionAttachment.create({
+      data: {
+        organizationId: ctx.organizationId,
+        transactionId: existingTx.id,
+        kind,
+        storageKey,
+        originalName: validated.safeName,
+        mimeType: validated.mimeType,
+        sizeBytes: validated.sizeBytes,
+        uploadedByUserId: ctx.user.id,
+      },
+      select: {
+        id: true,
+        transactionId: true,
+        kind: true,
+        originalName: true,
+        mimeType: true,
+        sizeBytes: true,
+        createdAt: true,
+      },
+    });
+
+    await writeAuditLog(tx, {
+      organizationId: ctx.organizationId,
+      actorType: "USER",
+      actorUserId: ctx.user.id,
+      action: "TRANSACTION_ATTACHMENT_ADDED",
+      entityType: "TransactionAttachment",
+      entityId: created.id,
+      metadata: {
+        transactionId: created.transactionId,
+        kind: created.kind,
+        originalName: created.originalName,
+        sizeBytes: created.sizeBytes,
+      },
+      requestId,
+    });
+
+    return created;
+  });
+
+  return {
+    id: attachment.id,
+    transactionId: attachment.transactionId,
+    kind: attachment.kind,
+    originalName: attachment.originalName,
+    mimeType: attachment.mimeType,
+    sizeBytes: attachment.sizeBytes,
+    createdAt: attachment.createdAt.toISOString(),
+  };
+}
+
+export async function getTransactionAttachmentObject(
+  ctx: TenantContext,
+  transactionId: string,
+  attachmentId: string
+) {
+  assertValidUuid(transactionId, "transactionId");
+  assertValidUuid(attachmentId, "attachmentId");
+
+  const attachment = await prisma.transactionAttachment.findFirst({
+    where: {
+      id: attachmentId,
+      transactionId,
+      organizationId: ctx.organizationId,
+    },
+    select: {
+      id: true,
+      storageKey: true,
+      originalName: true,
+      mimeType: true,
+    },
+  });
+
+  if (!attachment) {
+    throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Lampiran tidak ditemukan.");
+  }
+
+  const storage = getStorageAdapter();
+  const obj = await storage.getObject(attachment.storageKey);
+
+  return {
+    body: obj.body,
+    contentType: obj.contentType || attachment.mimeType,
+    filename: attachment.originalName,
+  };
+}
+
+/**
+ * Removes an attachment record (and best-effort deletes the object in storage).
+ * NEVER deletes the parent CashTransaction!
+ */
+export async function deleteTransactionAttachment(
+  ctx: TenantContext,
+  transactionId: string,
+  attachmentId: string,
+  requestId?: string
+) {
+  assertValidUuid(transactionId, "transactionId");
+  assertValidUuid(attachmentId, "attachmentId");
+
+  const deleted = await prisma.$transaction(async (tx) => {
+    const existing = await tx.transactionAttachment.findFirst({
+      where: {
+        id: attachmentId,
+        transactionId,
+        organizationId: ctx.organizationId,
+      },
+      select: {
+        id: true,
+        storageKey: true,
+        originalName: true,
+        kind: true,
+      },
+    });
+
+    if (!existing) {
+      throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Lampiran tidak ditemukan.");
+    }
+
+    await tx.transactionAttachment.delete({
+      where: { id: existing.id },
+    });
+
+    await writeAuditLog(tx, {
+      organizationId: ctx.organizationId,
+      actorType: "USER",
+      actorUserId: ctx.user.id,
+      action: "TRANSACTION_ATTACHMENT_DELETED",
+      entityType: "TransactionAttachment",
+      entityId: existing.id,
+      metadata: {
+        transactionId,
+        kind: existing.kind,
+        originalName: existing.originalName,
+      },
+      requestId,
+    });
+
+    return existing;
+  });
+
+  try {
+    const storage = getStorageAdapter();
+    await storage.deleteObject(deleted.storageKey);
+  } catch {
+    // Storage cleanup is best-effort if provider is unconfigured
+  }
+
+  return { deleted: true, id: deleted.id };
 }

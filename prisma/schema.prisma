@@ -69,14 +69,34 @@ enum ImportJobStatus {
   FAILED
 }
 
+enum EventStatus {
+  ACTIVE
+  COMPLETED
+  ARCHIVED
+}
+
+enum AttachmentKind {
+  RECEIPT
+  ITEM
+}
+
+enum PublicReportScope {
+  EVENT
+  DATE_RANGE
+}
+
 model User {
-  id           String   @id @default(uuid()) @db.Uuid
-  email        String   @unique
-  name         String
-  passwordHash String?
-  clerkUserId  String?  @unique
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id               String   @id @default(uuid()) @db.Uuid
+  email            String   @unique
+  name             String
+  passwordHash     String?
+  clerkUserId      String?  @unique
+  avatarStorageKey String?
+  phone            String?
+  jobTitle         String?
+  bio              String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
   memberships     OrganizationMember[]
   invitationsSent OrganizationInvitation[] @relation("InvitedByUser")
@@ -84,25 +104,30 @@ model User {
 }
 
 model Organization {
-  id        String   @id @default(uuid()) @db.Uuid
-  name      String
-  slug      String   @unique
-  currency  String   @default("IDR")
-  timezone  String   @default("Asia/Jakarta")
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id                String   @id @default(uuid()) @db.Uuid
+  name              String
+  slug              String   @unique
+  currency          String   @default("IDR")
+  timezone          String   @default("Asia/Jakarta")
+  logoStorageKey    String?
+  faviconStorageKey String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
 
-  members         OrganizationMember[]
-  invitations     OrganizationInvitation[]
-  accounts        CashAccount[]
-  categories      Category[]
-  transactions    CashTransaction[]
-  drafts          TransactionDraft[]
-  revisions       TransactionRevision[]
-  settings        OrganizationSetting[]
-  auditLogs       AuditLog[]
-  idempotencyKeys ApiIdempotency[]
-  importJobs      ImportJob[]
+  members           OrganizationMember[]
+  invitations       OrganizationInvitation[]
+  accounts          CashAccount[]
+  categories        Category[]
+  events            Event[]
+  transactions      CashTransaction[]
+  attachments       TransactionAttachment[]
+  publicReportLinks PublicReportLink[]
+  drafts            TransactionDraft[]
+  revisions         TransactionRevision[]
+  settings          OrganizationSetting[]
+  auditLogs         AuditLog[]
+  idempotencyKeys   ApiIdempotency[]
+  importJobs        ImportJob[]
 }
 
 model OrganizationMember {
@@ -111,16 +136,21 @@ model OrganizationMember {
   userId         String       @db.Uuid
   role           MemberRole
   status         MemberStatus @default(ACTIVE)
+  displayTitle   String?
+  division       String?
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 
-  organization        Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  user                User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
-  createdTransactions CashTransaction[]     @relation("TransactionCreator")
-  voidedTransactions  CashTransaction[]     @relation("TransactionVoider")
-  createdDrafts       TransactionDraft[]    @relation("DraftCreator")
-  revisions           TransactionRevision[] @relation("RevisionActor")
-  importJobs          ImportJob[]           @relation("ImportJobCreator")
+  organization        Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user                User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdEvents       Event[]                 @relation("EventCreator")
+  createdTransactions CashTransaction[]       @relation("TransactionCreator")
+  voidedTransactions  CashTransaction[]       @relation("TransactionVoider")
+  uploadedAttachments TransactionAttachment[] @relation("AttachmentUploader")
+  createdShareLinks   PublicReportLink[]      @relation("ShareLinkCreator")
+  createdDrafts       TransactionDraft[]      @relation("DraftCreator")
+  revisions           TransactionRevision[]   @relation("RevisionActor")
+  importJobs          ImportJob[]             @relation("ImportJobCreator")
 
   @@unique([organizationId, userId])
   @@index([userId, status])
@@ -179,13 +209,38 @@ model Category {
   @@index([organizationId, type, isActive])
 }
 
+model Event {
+  id              String      @id @default(uuid()) @db.Uuid
+  organizationId  String      @db.Uuid
+  name            String
+  description     String?
+  startDate       DateTime?
+  endDate         DateTime?
+  budget          Decimal?    @db.Decimal(18, 2)
+  status          EventStatus @default(ACTIVE)
+  createdByUserId String      @db.Uuid
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy    OrganizationMember @relation("EventCreator", fields: [organizationId, createdByUserId], references: [organizationId, userId], onDelete: Restrict)
+  transactions CashTransaction[]
+  shareLinks   PublicReportLink[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, status, createdAt(sort: Desc)])
+}
+
 model CashTransaction {
   id                      String            @id @default(uuid()) @db.Uuid
   organizationId          String            @db.Uuid
   accountId               String            @db.Uuid
   categoryId              String?           @db.Uuid
+  eventId                 String?           @db.Uuid
   type                    TransactionType
   amount                  Decimal           @db.Decimal(18, 2)
+  quantity                Decimal?          @db.Decimal(12, 3)
+  unit                    String?
   description             String
   occurredAt              DateTime
   status                  TransactionStatus @default(POSTED)
@@ -198,15 +253,17 @@ model CashTransaction {
   createdAt               DateTime          @default(now())
   updatedAt               DateTime          @updatedAt
 
-  organization Organization          @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  account      CashAccount           @relation(fields: [organizationId, accountId], references: [organizationId, id], onDelete: Restrict)
-  category     Category?             @relation(fields: [organizationId, categoryId], references: [organizationId, id], onDelete: Restrict)
-  createdBy    OrganizationMember    @relation("TransactionCreator", fields: [organizationId, createdByUserId], references: [organizationId, userId], onDelete: Restrict)
-  voidedBy     OrganizationMember?   @relation("TransactionVoider", fields: [organizationId, voidedByUserId], references: [organizationId, userId], onDelete: Restrict)
-  reversalOf   CashTransaction?      @relation("TransactionReversal", fields: [organizationId, reversalOfTransactionId], references: [organizationId, id], onDelete: Restrict)
-  reversedBy   CashTransaction?      @relation("TransactionReversal")
+  organization Organization            @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  account      CashAccount             @relation(fields: [organizationId, accountId], references: [organizationId, id], onDelete: Restrict)
+  category     Category?               @relation(fields: [organizationId, categoryId], references: [organizationId, id], onDelete: Restrict)
+  event        Event?                  @relation(fields: [organizationId, eventId], references: [organizationId, id], onDelete: Restrict)
+  createdBy    OrganizationMember      @relation("TransactionCreator", fields: [organizationId, createdByUserId], references: [organizationId, userId], onDelete: Restrict)
+  voidedBy     OrganizationMember?     @relation("TransactionVoider", fields: [organizationId, voidedByUserId], references: [organizationId, userId], onDelete: Restrict)
+  reversalOf   CashTransaction?        @relation("TransactionReversal", fields: [organizationId, reversalOfTransactionId], references: [organizationId, id], onDelete: Restrict)
+  reversedBy   CashTransaction?        @relation("TransactionReversal")
+  attachments  TransactionAttachment[]
   revisions    TransactionRevision[]
-  sourceDraft  TransactionDraft?     @relation("DraftPostedTransaction")
+  sourceDraft  TransactionDraft?       @relation("DraftPostedTransaction")
 
   @@unique([organizationId, id])
   @@unique([organizationId, reversalOfTransactionId])
@@ -214,6 +271,50 @@ model CashTransaction {
   @@index([organizationId, accountId, occurredAt(sort: Desc)])
   @@index([organizationId, status, occurredAt(sort: Desc)])
   @@index([organizationId, categoryId])
+  @@index([organizationId, eventId])
+}
+
+model TransactionAttachment {
+  id               String         @id @default(uuid()) @db.Uuid
+  organizationId   String         @db.Uuid
+  transactionId    String         @db.Uuid
+  kind             AttachmentKind
+  storageKey       String
+  originalName     String
+  mimeType         String
+  sizeBytes        Int
+  uploadedByUserId String         @db.Uuid
+  createdAt        DateTime       @default(now())
+
+  organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  transaction  CashTransaction    @relation(fields: [organizationId, transactionId], references: [organizationId, id], onDelete: Restrict)
+  uploadedBy   OrganizationMember @relation("AttachmentUploader", fields: [organizationId, uploadedByUserId], references: [organizationId, userId], onDelete: Restrict)
+
+  @@index([organizationId, transactionId, kind])
+}
+
+model PublicReportLink {
+  id              String            @id @default(uuid()) @db.Uuid
+  organizationId  String            @db.Uuid
+  title           String
+  codeHash        String            @unique
+  codeDisplay     String
+  scope           PublicReportScope
+  eventId         String?           @db.Uuid
+  fromDate        DateTime?
+  toDate          DateTime?
+  isActive        Boolean           @default(true)
+  expiresAt       DateTime?
+  createdByUserId String            @db.Uuid
+  createdAt       DateTime          @default(now())
+  revokedAt       DateTime?
+
+  organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  event        Event?             @relation(fields: [organizationId, eventId], references: [organizationId, id], onDelete: Restrict)
+  createdBy    OrganizationMember @relation("ShareLinkCreator", fields: [organizationId, createdByUserId], references: [organizationId, userId], onDelete: Restrict)
+
+  @@index([organizationId, isActive, createdAt(sort: Desc)])
+  @@index([organizationId, eventId])
 }
 
 model TransactionDraft {

@@ -7,10 +7,10 @@
 ## Urutan Eksekusi yang Direkomendasikan
 
 ```text
-Wave 2A (Clerk Auth) → Wave 2B (WhatsApp / Evolution API) → Wave 2C (Workflow Builder) → Wave 2D (Hardening & Release)
+Wave 2 Tahap 1 (Reset DB, Profil, Branding, Event, R2, Share Publik) → Wave 2 Tahap 2 (Clerk Auth) → Wave 2B (WhatsApp / Evolution API) → Wave 2C (Workflow Builder) → Wave 2D (Hardening & Release)
 ```
 
-> **Catatan:** Setiap sub-fase wajib melalui *test gate* (`typecheck`, `lint`, `test`, `build`, + integration test) sebelum lanjut ke sub-fase berikutnya.
+> **Catatan:** Spesifikasi lengkap **Tahap 1** (schema, endpoint, UI, keamanan R2, kode share custom, dan test gate) ada di [WAVE_2_FEATURES_SPEC.md](WAVE_2_FEATURES_SPEC.md). Setiap sub-fase wajib melalui *test gate* (`typecheck`, `lint`, `test`, `build`, + integration test) sebelum lanjut ke sub-fase berikutnya.
 
 ---
 

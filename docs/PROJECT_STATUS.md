@@ -16,7 +16,8 @@ Dokumen ini menjadi sumber kebenaran progres untuk developer maupun AI coding ag
 | **Milestone 2** | Auth adapter lokal (siap Clerk), Organization, RBAC server-side | **SELESAI** |
 | **Milestone 3** | Financial core (`TransactionService`, `BalanceService`, `ReportService`, `AuditService`, idempotency) | **SELESAI** |
 | **Milestone 4** | Website UI tema Hitam–Kuning tech (semua halaman inti) | **SELESAI** |
-| **Wave 2A** | Migrasi auth adapter lokal → **Clerk** | BELUM |
+| **Wave 2 — Tahap 1** | Reset DB (OWNER only), Kustomisasi User/Member, Branding (Logo/Favicon/Nama), Event + Foto Nota/Barang (**SeaweedFS S3** via `@aws-sdk/client-s3`), Share Publik `/share/[code]` | **SELESAI** (detail: [WAVE_2_FEATURES_SPEC.md](WAVE_2_FEATURES_SPEC.md)) |
+| **Wave 2 — Tahap 2** | Migrasi auth adapter lokal → **Clerk** (`@clerk/nextjs 7.15.3`, middleware, sign-in/up, webhook sync terdaftar, Reset DB session support) | **SELESAI** |
 | **Milestone 5** | Integrasi WhatsApp (**Evolution API**) + Redis/BullMQ worker | BELUM |
 | **Milestone 6** | Workflow Builder (`@xyflow/react`) + server runtime engine | BELUM |
 | **Milestone 7** | Hardening, E2E test, backup/restore drill, release produksi | BELUM |
@@ -93,9 +94,14 @@ Seluruh domain service berada di `src/modules/` dan terpisah dari komponen React
 ---
 
 ## Yang Belum Dikerjakan (Wave 2)
-- Migrasi autentikasi ke **Clerk** (`@clerk/nextjs` + webhook sync `User.clerkUserId`).
+- **Tahap 1 (Prioritas Berikutnya — detail di [WAVE_2_FEATURES_SPEC.md](WAVE_2_FEATURES_SPEC.md)):**
+  - Reset Database per organisasi (khusus `OWNER`, 3 pengaman + hapus file R2).
+  - Kustomisasi User (`/profile`: avatar R2, HP, jabatan, bio) & `OrganizationMember` (`displayTitle`, `division`).
+  - Branding Organisasi di `/settings` (Nama, Logo R2, Favicon R2/fallback Logo).
+  - Pengeluaran By Event + `quantity`/`unit` + Foto Nota (`RECEIPT`) & Foto Barang (`ITEM`) via Cloudflare R2 (private bucket).
+  - Laporan Belanja Publik `/share/[code]` (kode pendek custom, rate-limited, tanpa login, download CSV/foto + print PDF).
+- **Tahap 2:** Migrasi autentikasi ke **Clerk** (`@clerk/nextjs` + webhook sync `User.clerkUserId` + re-auth Reset DB).
 - Import CSV dengan preview & validasi di UI (tabel `ImportJob` & `ImportRowError` sudah ada di DB).
 - **WhatsApp Integration (Evolution API)** + Redis/BullMQ worker (`05_WHATSAPP_EVOLUTION.md`).
 - **Workflow Builder (`@xyflow/react`)** + runtime engine server (`06_WORKFLOW_ENGINE.md`).
-- Rate limiting, Playwright E2E, observability, security review, dan backup/restore drill (`07_IMPLEMENTATION_PLAN.md` Milestone 7).
-- Lampiran bukti transaksi (`TransactionAttachment` + Object Storage).
+- Rate limiting global, Playwright E2E, observability, security review, dan backup/restore drill (`07_IMPLEMENTATION_PLAN.md` Milestone 7).

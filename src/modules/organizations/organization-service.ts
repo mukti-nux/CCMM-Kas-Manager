@@ -25,6 +25,8 @@ export const createOrganizationSchema = z.object({
 export const updateMemberSchema = z.object({
   role: z.enum(["OWNER", "ADMIN", "TREASURER", "VIEWER"]).optional(),
   status: z.enum(["ACTIVE", "INACTIVE", "INVITED"]).optional(),
+  displayTitle: z.string().trim().max(100).nullable().optional(),
+  division: z.string().trim().max(100).nullable().optional(),
 });
 
 export const createInvitationSchema = z.object({
@@ -216,12 +218,15 @@ export async function listMembers(ctx: TenantContext) {
         userId: true,
         role: true,
         status: true,
+        displayTitle: true,
+        division: true,
         createdAt: true,
         user: {
           select: {
             id: true,
             name: true,
             email: true,
+            avatarStorageKey: true,
           },
         },
       },
@@ -256,8 +261,11 @@ export async function listMembers(ctx: TenantContext) {
       userId: m.userId,
       role: m.role,
       status: m.status,
+      displayTitle: m.displayTitle,
+      division: m.division,
       name: m.user.name,
       email: m.user.email,
+      hasAvatar: Boolean(m.user.avatarStorageKey),
       joinedAt: m.createdAt.toISOString(),
     })),
     pendingInvitations: invitations.map((inv) => ({
@@ -280,7 +288,12 @@ export async function updateMember(
   assertValidUuid(targetUserId, "userId");
   const input = updateMemberSchema.parse(rawInput);
 
-  if (input.role === undefined && input.status === undefined) {
+  if (
+    input.role === undefined &&
+    input.status === undefined &&
+    input.displayTitle === undefined &&
+    input.division === undefined
+  ) {
     throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Tidak ada perubahan yang dikirim.");
   }
 
@@ -327,12 +340,16 @@ export async function updateMember(
       data: {
         role: nextRole,
         status: nextStatus,
+        ...(input.displayTitle !== undefined ? { displayTitle: input.displayTitle } : {}),
+        ...(input.division !== undefined ? { division: input.division } : {}),
       },
       select: {
         id: true,
         userId: true,
         role: true,
         status: true,
+        displayTitle: true,
+        division: true,
         user: { select: { id: true, name: true, email: true } },
       },
     });
@@ -346,8 +363,18 @@ export async function updateMember(
       entityId: updated.id,
       metadata: {
         targetUserId: updated.userId,
-        before: { role: existing.role, status: existing.status },
-        after: { role: updated.role, status: updated.status },
+        before: {
+          role: existing.role,
+          status: existing.status,
+          displayTitle: existing.displayTitle,
+          division: existing.division,
+        },
+        after: {
+          role: updated.role,
+          status: updated.status,
+          displayTitle: updated.displayTitle,
+          division: updated.division,
+        },
       },
       requestId,
     });
@@ -357,6 +384,8 @@ export async function updateMember(
       userId: updated.userId,
       role: updated.role,
       status: updated.status,
+      displayTitle: updated.displayTitle,
+      division: updated.division,
       name: updated.user.name,
       email: updated.user.email,
     };
@@ -441,19 +470,32 @@ export async function createInvitation(
 }
 
 export async function getOrganizationSettings(ctx: TenantContext) {
-  const settings = await prisma.organizationSetting.findMany({
-    where: { organizationId: ctx.organizationId },
-    select: {
-      key: true,
-      value: true,
-      updatedAt: true,
-    },
-  });
+  const [settings, orgBranding] = await Promise.all([
+    prisma.organizationSetting.findMany({
+      where: { organizationId: ctx.organizationId },
+      select: {
+        key: true,
+        value: true,
+        updatedAt: true,
+      },
+    }),
+    prisma.organization.findUnique({
+      where: { id: ctx.organizationId },
+      select: {
+        logoStorageKey: true,
+        faviconStorageKey: true,
+      },
+    }),
+  ]);
 
   const preferences: Record<string, unknown> = {};
   for (const s of settings) {
     preferences[s.key] = s.value;
   }
+
+  const hasLogo = Boolean(orgBranding?.logoStorageKey);
+  const hasFavicon = Boolean(orgBranding?.faviconStorageKey);
+  const encodedSlug = encodeURIComponent(ctx.organization.slug);
 
   return {
     organization: {
@@ -462,6 +504,13 @@ export async function getOrganizationSettings(ctx: TenantContext) {
       slug: ctx.organization.slug,
       currency: ctx.organization.currency,
       timezone: ctx.organization.timezone,
+      hasLogo,
+      logoUrl: hasLogo ? `/api/public/branding/logo?org=${encodedSlug}` : null,
+      hasFavicon,
+      faviconUrl:
+        hasFavicon || hasLogo
+          ? `/api/public/branding/favicon?org=${encodedSlug}`
+          : null,
     },
     preferences,
     auth: getAuthProviderInfo(),
@@ -469,6 +518,7 @@ export async function getOrganizationSettings(ctx: TenantContext) {
       whatsappEvolutionApi: "PLANNED_NEXT_WAVE",
       workflowBuilder: "PLANNED_NEXT_WAVE",
       csvImport: "PARTIAL_EXPORT_READY",
+      clerkAuthMigration: "STAGE_2_READY",
     },
   };
 }

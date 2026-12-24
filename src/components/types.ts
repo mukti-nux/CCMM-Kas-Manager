@@ -4,11 +4,19 @@ export type AccountType = "CASH" | "BANK" | "EWALLET";
 export type TransactionType = "INCOME" | "EXPENSE";
 export type TransactionStatus = "POSTED" | "VOIDED";
 export type TransactionSource = "WEB" | "WHATSAPP" | "CSV_IMPORT";
+export type EventStatus = "ACTIVE" | "COMPLETED" | "ARCHIVED";
+export type AttachmentKind = "RECEIPT" | "ITEM";
+export type PublicReportScope = "EVENT" | "DATE_RANGE";
 
 export interface UserSummary {
   id: string;
   email: string;
   name: string;
+  phone?: string | null;
+  jobTitle?: string | null;
+  bio?: string | null;
+  avatarStorageKey?: string | null;
+  hasAvatar?: boolean;
 }
 
 export interface OrganizationSummary {
@@ -17,6 +25,10 @@ export interface OrganizationSummary {
   slug: string;
   currency: string;
   timezone: string;
+  logoStorageKey?: string | null;
+  faviconStorageKey?: string | null;
+  hasLogo?: boolean;
+  hasFavicon?: boolean;
   role?: OrgRole;
   status?: MemberStatus;
 }
@@ -86,11 +98,120 @@ export interface TransactionRevisionItem {
   createdAt: string;
 }
 
+export interface TransactionAttachmentItem {
+  id: string;
+  transactionId: string;
+  kind: AttachmentKind;
+  originalName: string;
+  mimeType: string;
+  sizeBytes: number;
+  url?: string;
+  createdAt: string;
+}
+
+export interface EventItem {
+  id: string;
+  organizationId: string;
+  name: string;
+  description?: string | null;
+  startDate?: string | null;
+  endDate?: string | null;
+  budget?: string | null;
+  status: EventStatus;
+  totalExpense?: string;
+  totalIncome?: string;
+  remainingBudget?: string | null;
+  transactionCount?: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface EventDetail extends EventItem {
+  summary?: {
+    totalExpense: string;
+    totalIncome: string;
+    netCashflow?: string;
+    budget?: string | null;
+    remainingBudget?: string | null;
+    transactionCount: number;
+  };
+  transactions?: CashTransactionItem[];
+}
+
+export interface PublicReportLinkItem {
+  id: string;
+  organizationId: string;
+  title: string;
+  codeDisplay: string;
+  scope: PublicReportScope;
+  eventId?: string | null;
+  event?: { id: string; name: string } | null;
+  fromDate?: string | null;
+  toDate?: string | null;
+  isActive: boolean;
+  expiresAt?: string | null;
+  revokedAt?: string | null;
+  createdAt: string;
+}
+
+export interface PublicShareReportData {
+  link: {
+    id: string;
+    title: string;
+    codeDisplay: string;
+    scope: PublicReportScope;
+    fromDate?: string | null;
+    toDate?: string | null;
+    expiresAt?: string | null;
+  };
+  organization: {
+    name: string;
+    slug: string;
+    currency: string;
+    timezone: string;
+    logoUrl?: string | null;
+    hasLogo?: boolean;
+  };
+  event?: {
+    id: string;
+    name: string;
+    description?: string | null;
+    startDate?: string | null;
+    endDate?: string | null;
+    budget?: string | null;
+    status: EventStatus;
+  } | null;
+  summary: {
+    totalExpense: string;
+    totalIncome?: string;
+    budget?: string | null;
+    remainingBudget?: string | null;
+    transactionCount: number;
+    currency: string;
+  };
+  items: Array<{
+    id: string;
+    occurredAt: string;
+    type: TransactionType;
+    amount: string;
+    description: string;
+    quantity?: string | null;
+    unit?: string | null;
+    accountName?: string | null;
+    categoryName?: string | null;
+    attachments?: TransactionAttachmentItem[];
+  }>;
+  attachments?: TransactionAttachmentItem[];
+}
+
 export interface CashTransactionItem {
   id: string;
   organizationId: string;
   accountId: string;
   categoryId: string | null;
+  eventId?: string | null;
+  quantity?: string | null;
+  unit?: string | null;
   type: TransactionType;
   amount: string;
   description: string;
@@ -106,7 +227,9 @@ export interface CashTransactionItem {
   reversalOfTransaction?: { id: string; description?: string; amount?: string } | null;
   account?: { id: string; name: string; type?: AccountType } | null;
   category?: { id: string; name: string; type?: TransactionType } | null;
-  createdBy?: { id: string; name: string; email?: string } | null;
+  event?: { id: string; name: string; status?: EventStatus } | null;
+  attachments?: TransactionAttachmentItem[];
+  createdBy?: { id: string; name: string; email?: string; hasAvatar?: boolean } | null;
   revisions?: TransactionRevisionItem[];
   createdAt?: string;
   updatedAt?: string;
@@ -218,13 +341,20 @@ export interface MemberItem {
   organizationId?: string;
   role: OrgRole;
   status: MemberStatus;
+  displayTitle?: string | null;
+  division?: string | null;
   name?: string;
   email?: string;
+  hasAvatar?: boolean;
+  avatarUrl?: string | null;
   createdAt?: string;
   user?: {
     id: string;
     email: string;
     name: string;
+    jobTitle?: string | null;
+    phone?: string | null;
+    hasAvatar?: boolean;
   };
 }
 

@@ -531,7 +531,7 @@ export function useToast() {
   const ctx = useContext(ToastContext);
   if (!ctx) {
     return {
-      toast: (_message: string, _variant?: "success" | "error" | "info") => {},
+      toast: () => {},
     };
   }
   return ctx;

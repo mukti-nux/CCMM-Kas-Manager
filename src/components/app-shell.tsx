@@ -1,12 +1,13 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   ArrowLeftRight,
   BarChart3,
   Building2,
+  CalendarDays,
   ChevronDown,
   LayoutDashboard,
   LogOut,
@@ -14,6 +15,7 @@ import {
   ScrollText,
   Settings,
   Tags,
+  UserCircle,
   Users,
   Wallet,
   X,
@@ -32,12 +34,14 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/transactions", label: "Transaksi", icon: ArrowLeftRight },
+  { href: "/events", label: "Event & Belanja", icon: CalendarDays },
   { href: "/accounts", label: "Rekening", icon: Wallet },
   { href: "/categories", label: "Kategori", icon: Tags },
   { href: "/reports", label: "Laporan", icon: BarChart3 },
   { href: "/members", label: "Anggota", icon: Users, adminOnly: true },
   { href: "/audit-logs", label: "Audit Log", icon: ScrollText, adminOnly: true },
   { href: "/settings", label: "Pengaturan", icon: Settings, adminOnly: true },
+  { href: "/profile", label: "Profil Saya", icon: UserCircle },
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -58,6 +62,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const [mobileOpen, setMobileOpen] = useState(false);
   const [orgMenuOpen, setOrgMenuOpen] = useState(false);
+  const [logoFailed, setLogoFailed] = useState(false);
+
+  const activeSlug = activeMembership?.organization.slug ?? null;
+  const activeOrgName = activeMembership?.organization.name ?? "CCMM";
+
+  useEffect(() => {
+    setLogoFailed(false);
+  }, [activeSlug]);
+
+  useEffect(() => {
+    if (!activeSlug || typeof document === "undefined") return;
+    let link = document.querySelector<HTMLLinkElement>('link[rel="icon"][data-org-favicon="true"]');
+    if (!link) {
+      link = document.createElement("link");
+      link.rel = "icon";
+      link.setAttribute("data-org-favicon", "true");
+      document.head.appendChild(link);
+    }
+    link.href = `/api/public/branding/favicon?org=${encodeURIComponent(activeSlug)}`;
+    document.title = `${activeOrgName} — Kas Manager`;
+  }, [activeSlug, activeOrgName]);
 
   const visibleNavItems = NAV_ITEMS.filter((item) => !item.adminOnly || canManageAdmin);
 
@@ -103,8 +128,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <div className="flex h-full flex-col">
       {/* Brand */}
       <div className="flex h-16 items-center justify-between border-b border-[#242429] px-4">
-        <Link href="/dashboard" onClick={() => setMobileOpen(false)}>
-          <BrandMark />
+        <Link href="/dashboard" onClick={() => setMobileOpen(false)} className="min-w-0">
+          {activeSlug && !logoFailed ? (
+            <div className="flex items-center gap-2.5 select-none">
+              <img
+                src={`/api/public/branding/logo?org=${encodeURIComponent(activeSlug)}`}
+                alt={activeOrgName}
+                className="h-9 w-9 shrink-0 rounded-lg border border-[#242429] bg-[#141418] object-cover"
+                onError={() => setLogoFailed(true)}
+              />
+              <div className="min-w-0">
+                <p className="truncate text-sm font-bold tracking-tight text-zinc-100">
+                  {activeOrgName}
+                </p>
+                <p className="truncate font-mono text-[10px] uppercase tracking-widest text-[#FACC15]">
+                  Kas Manager
+                </p>
+              </div>
+            </div>
+          ) : (
+            <BrandMark />
+          )}
         </Link>
         <button
           type="button"
