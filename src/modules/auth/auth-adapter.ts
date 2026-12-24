@@ -239,12 +239,9 @@ export async function getCurrentUser(request?: Request): Promise<AuthUser | null
     if (clerkUser) {
       return clerkUser;
     }
-    // Only fall back to local cookie when ALLOW_DEV_LOGIN is explicitly enabled in non-prod
-    if (!isDevLoginAllowed()) {
-      return null;
-    }
   }
 
+  // Fallback to verified HMAC-signed local session cookie (issued only after bcrypt password verification).
   const session = await getSessionPayload(request);
   if (!session) {
     return null;
