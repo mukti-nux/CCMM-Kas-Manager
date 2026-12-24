@@ -14,6 +14,7 @@ import {
   getStorageAdapter,
   validateUploadFile,
 } from "@/lib/storage";
+import { compressImageUploadIfNeeded } from "@/lib/image-compress";
 import { writeAuditLog } from "@/modules/audit/audit-service";
 import { assertValidUuid, type TenantContext } from "@/modules/auth/tenant-guard";
 import { getAccountBalance } from "@/modules/balance/balance-service";
@@ -1083,15 +1084,20 @@ export async function createTransactionAttachment(
   }
 
   const storage = getStorageAdapter();
+  const rawBytes = new Uint8Array(await file.arrayBuffer());
+  const processed = await compressImageUploadIfNeeded({
+    bytes: rawBytes,
+    mimeType: validated.mimeType,
+    filename: validated.safeName,
+  });
   const folder = kind === "RECEIPT" ? "receipts" : "items";
-  const storageKey = buildOrgStorageKey(ctx.organizationId, folder, validated.safeName);
-  const bytes = new Uint8Array(await file.arrayBuffer());
+  const storageKey = buildOrgStorageKey(ctx.organizationId, folder, processed.filename);
 
   // Throws 503 STORAGE_NOT_CONFIGURED if object storage is not configured
   await storage.putObject({
     key: storageKey,
-    body: bytes,
-    contentType: validated.mimeType,
+    body: processed.bytes,
+    contentType: processed.mimeType,
   });
 
   const attachment = await prisma.$transaction(async (tx) => {
@@ -1101,9 +1107,9 @@ export async function createTransactionAttachment(
         transactionId: existingTx.id,
         kind,
         storageKey,
-        originalName: validated.safeName,
-        mimeType: validated.mimeType,
-        sizeBytes: validated.sizeBytes,
+        originalName: processed.filename,
+        mimeType: processed.mimeType,
+        sizeBytes: processed.sizeBytes,
         uploadedByUserId: ctx.user.id,
       },
       select: {

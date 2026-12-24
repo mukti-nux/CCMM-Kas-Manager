@@ -21,7 +21,7 @@ export async function GET(request: Request, { params }: Params) {
       headers: {
         "Content-Type": file.contentType,
         "Content-Disposition": `inline; filename="${file.filename}"`,
-        "Cache-Control": "public, max-age=300",
+        "Cache-Control": "public, max-age=86400, immutable",
       },
     });
   } catch (error) {

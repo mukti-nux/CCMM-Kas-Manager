@@ -6,6 +6,32 @@ import { apiFetch, ApiClientError } from "./api-client";
 import type { MeData, MembershipItem, OrgRole, UserSummary } from "./types";
 
 const ACTIVE_ORG_STORAGE_KEY = "ccmm_active_org_id";
+const ME_CACHE_STORAGE_KEY = "ccmm_me_cache_v1";
+
+function readMeCache(): MeData | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(ME_CACHE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as MeData;
+    return parsed?.user ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeMeCache(data: MeData | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (!data) {
+      window.sessionStorage.removeItem(ME_CACHE_STORAGE_KEY);
+    } else {
+      window.sessionStorage.setItem(ME_CACHE_STORAGE_KEY, JSON.stringify(data));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 interface OrgContextValue {
   user: UserSummary | null;
@@ -32,11 +58,14 @@ export function OrgProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const loadMe = useCallback(async () => {
-    setLoading(true);
+  const loadMe = useCallback(async (opts?: { silent?: boolean }) => {
+    if (!opts?.silent) {
+      setLoading(true);
+    }
     setError(null);
     try {
       const data = await apiFetch<MeData>("/api/v1/me");
+      writeMeCache(data);
       setUser(data.user);
       const activeMemberships = (data.memberships ?? []).filter((m) => m.status === "ACTIVE");
       setMemberships(activeMemberships);
@@ -51,20 +80,37 @@ export function OrgProvider({ children }: { children: React.ReactNode }) {
       }
     } catch (err) {
       if (err instanceof ApiClientError && err.status === 401) {
+        writeMeCache(null);
         setUser(null);
         setMemberships([]);
         setActiveOrgId(null);
         router.replace("/login");
         return;
       }
-      setError(err instanceof Error ? err.message : "Gagal memuat sesi pengguna.");
+      if (!opts?.silent) {
+        setError(err instanceof Error ? err.message : "Gagal memuat sesi pengguna.");
+      }
     } finally {
       setLoading(false);
     }
   }, [router]);
 
   useEffect(() => {
-    void loadMe();
+    // Stale-while-revalidate: hydrate from sessionStorage instantly, then revalidate silently
+    const cached = readMeCache();
+    if (cached) {
+      const activeMemberships = (cached.memberships ?? []).filter((m) => m.status === "ACTIVE");
+      setUser(cached.user);
+      setMemberships(activeMemberships);
+      const stored =
+        typeof window !== "undefined" ? window.localStorage.getItem(ACTIVE_ORG_STORAGE_KEY) : null;
+      const validStored = activeMemberships.find((m) => m.organizationId === stored);
+      setActiveOrgId(validStored?.organizationId ?? activeMemberships[0]?.organizationId ?? null);
+      setLoading(false);
+      void loadMe({ silent: true });
+    } else {
+      void loadMe();
+    }
   }, [loadMe]);
 
   const switchOrg = useCallback((orgId: string) => {
@@ -91,6 +137,7 @@ export function OrgProvider({ children }: { children: React.ReactNode }) {
       } catch {
         // ignore if Clerk is not initialized
       }
+      writeMeCache(null);
       window.localStorage.removeItem(ACTIVE_ORG_STORAGE_KEY);
     }
     setUser(null);

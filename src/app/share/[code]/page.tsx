@@ -4,9 +4,13 @@ import React, { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import {
   AlertCircle,
+  ChevronDown,
+  ChevronRight,
   Download,
   FileText,
+  Image as ImageIcon,
   Printer,
+  Receipt,
   X,
 } from "lucide-react";
 import { apiFetch, downloadCsv, formatDateId } from "@/components/api-client";
@@ -22,7 +26,11 @@ export default function PublicShareReportPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [logoFailed, setLogoFailed] = useState(false);
-  const [lightbox, setLightbox] = useState<TransactionAttachmentItem | null>(null);
+  const [expandedItemId, setExpandedItemId] = useState<string | null>(null);
+  const [lightbox, setLightbox] = useState<{
+    attachment: TransactionAttachmentItem;
+    itemDescription: string;
+  } | null>(null);
 
   const loadReport = useCallback(async () => {
     if (!code) return;
@@ -33,6 +41,10 @@ export default function PublicShareReportPage() {
         `/api/public/share/${encodeURIComponent(code)}`
       );
       setData(res);
+      // Auto-expand when there is only 1 item so the user immediately sees its details
+      if (res.items.length === 1 && res.items[0]) {
+        setExpandedItemId(res.items[0].id);
+      }
     } catch (err) {
       setError(
         err instanceof Error
@@ -77,11 +89,11 @@ export default function PublicShareReportPage() {
     );
   }
 
-  const allAttachments: TransactionAttachmentItem[] =
-    data.attachments ??
-    data.items.flatMap((it) => it.attachments ?? []);
-  const receipts = allAttachments.filter((a) => a.kind === "RECEIPT");
-  const itemPhotos = allAttachments.filter((a) => a.kind === "ITEM");
+  const formatFileSize = (bytes: number) => {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  };
 
   return (
     <div className="min-h-screen bg-[#09090B] text-zinc-100 print:bg-white print:text-black">
@@ -91,9 +103,11 @@ export default function PublicShareReportPage() {
           <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
             <div className="flex items-start gap-4">
               {!logoFailed && data.organization.slug ? (
+                // eslint-disable-next-line @next/next/no-img-element
                 <img
                   src={`/api/public/branding/logo?org=${encodeURIComponent(data.organization.slug)}`}
                   alt={data.organization.name}
+                  loading="lazy"
                   className="h-12 w-12 shrink-0 rounded-xl border border-[#242429] bg-[#141418] object-cover"
                   onError={() => setLogoFailed(true)}
                 />
@@ -146,54 +160,289 @@ export default function PublicShareReportPage() {
           </div>
         </Card>
 
-        {/* Table of Items */}
+        {/* Table of Items (By-Item Expandable Details + Evidence) */}
         <Card className="mb-6 overflow-hidden print:border-zinc-300 print:bg-white">
-          <div className="border-b border-[#242429] px-5 py-3.5 print:border-zinc-300">
-            <h2 className="text-sm font-semibold text-zinc-100 print:text-black">
-              Rincian Pengeluaran ({data.items.length} item)
-            </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#242429] px-5 py-3.5 print:border-zinc-300">
+            <div>
+              <h2 className="text-sm font-semibold text-zinc-100 print:text-black">
+                Rincian Pengeluaran ({data.items.length} item)
+              </h2>
+              <p className="mt-0.5 text-[11px] text-zinc-500 print:hidden">
+                Klik baris item untuk melihat informasi lengkap serta foto nota &amp; barangnya.
+              </p>
+            </div>
           </div>
 
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-[#242429] bg-[#0D0D10] font-mono text-[10px] uppercase tracking-wider text-zinc-500 print:border-zinc-300 print:bg-zinc-100">
-                  <th className="px-5 py-3">Tanggal</th>
+                  <th className="w-8 px-3 py-3 print:hidden" />
+                  <th className="px-4 py-3">Tanggal</th>
                   <th className="px-4 py-3">Deskripsi Item</th>
                   <th className="px-4 py-3">Qty</th>
-                  <th className="px-4 py-3">Kategori</th>
                   <th className="px-4 py-3">Sumber Dana</th>
+                  <th className="px-4 py-3">Bukti</th>
                   <th className="px-5 py-3 text-right">Nominal</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1D1D22] print:divide-zinc-200">
-                {data.items.map((item) => (
-                  <tr key={item.id}>
-                    <td className="whitespace-nowrap px-5 py-3 font-mono text-[11px] text-zinc-400 print:text-zinc-700">
-                      {formatDateId(item.occurredAt)}
-                    </td>
-                    <td className="px-4 py-3 font-medium text-zinc-100 print:text-black">
-                      {item.description}
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 font-mono text-zinc-300 print:text-zinc-700">
-                      {item.quantity ? `${item.quantity} ${item.unit ?? ""}`.trim() : "-"}
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-zinc-400 print:text-zinc-700">
-                      {item.categoryName ?? "-"}
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-zinc-400 print:text-zinc-700">
-                      {item.accountName ?? "-"}
-                    </td>
-                    <td className="whitespace-nowrap px-5 py-3 text-right font-mono font-semibold text-[#FB7185] tabular-nums print:text-black">
-                      {formatRupiah(item.amount)}
-                    </td>
-                  </tr>
-                ))}
+                {data.items.map((item) => {
+                  const isExpanded = expandedItemId === item.id;
+                  const itemAttachments = item.attachments ?? [];
+                  const itemReceipts = itemAttachments.filter((a) => a.kind === "RECEIPT");
+                  const itemPhotos = itemAttachments.filter((a) => a.kind === "ITEM");
+
+                  return (
+                    <React.Fragment key={item.id}>
+                      <tr
+                        onClick={() =>
+                          setExpandedItemId((prev) => (prev === item.id ? null : item.id))
+                        }
+                        className={`cursor-pointer transition-colors hover:bg-[#16161B] ${
+                          isExpanded ? "bg-[#141418]" : ""
+                        }`}
+                      >
+                        <td className="px-3 py-3 text-zinc-500 print:hidden">
+                          {isExpanded ? (
+                            <ChevronDown className="h-4 w-4 text-[#FACC15]" />
+                          ) : (
+                            <ChevronRight className="h-4 w-4" />
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 font-mono text-[11px] text-zinc-400 print:text-zinc-700">
+                          {formatDateId(item.occurredAt)}
+                        </td>
+                        <td className="px-4 py-3 font-medium text-zinc-100 print:text-black">
+                          <div>{item.description}</div>
+                          {item.categoryName && (
+                            <div className="mt-0.5 text-[10px] font-normal text-zinc-500">
+                              {item.categoryName}
+                            </div>
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 font-mono text-zinc-300 print:text-zinc-700">
+                          {item.quantity ? `${item.quantity} ${item.unit ?? ""}`.trim() : "-"}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 text-zinc-400 print:text-zinc-700">
+                          {item.accountName ?? "-"}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3">
+                          {itemAttachments.length === 0 ? (
+                            <span className="font-mono text-[10px] text-zinc-600">-</span>
+                          ) : (
+                            <div className="flex flex-wrap gap-1">
+                              {itemReceipts.length > 0 && (
+                                <span className="inline-flex items-center gap-1 rounded border border-[#FACC15]/30 bg-[#FACC15]/10 px-1.5 py-0.5 font-mono text-[10px] text-[#FACC15]">
+                                  <Receipt className="h-3 w-3" />
+                                  {itemReceipts.length} Nota
+                                </span>
+                              )}
+                              {itemPhotos.length > 0 && (
+                                <span className="inline-flex items-center gap-1 rounded border border-[#22C55E]/30 bg-[#22C55E]/10 px-1.5 py-0.5 font-mono text-[10px] text-[#4ADE80]">
+                                  <ImageIcon className="h-3 w-3" />
+                                  {itemPhotos.length} Barang
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap px-5 py-3 text-right font-mono font-semibold text-[#FB7185] tabular-nums print:text-black">
+                          {formatRupiah(item.amount)}
+                        </td>
+                      </tr>
+
+                      {/* Expanded By-Item Details & Attachments */}
+                      <tr
+                        className={`${
+                          isExpanded ? "table-row" : "hidden print:table-row"
+                        } bg-[#0B0B0E] print:bg-zinc-50`}
+                      >
+                        <td colSpan={7} className="px-5 py-4">
+                          <div className="space-y-4">
+                            {/* Metadata summary */}
+                            <div className="grid gap-3 rounded-lg border border-[#242429] bg-[#111114] p-3 text-xs sm:grid-cols-4 print:border-zinc-300 print:bg-white">
+                              <div>
+                                <p className="font-mono text-[10px] uppercase text-zinc-500">
+                                  Kategori
+                                </p>
+                                <p className="mt-0.5 text-zinc-200 print:text-black">
+                                  {item.categoryName ?? "-"}
+                                </p>
+                              </div>
+                              <div>
+                                <p className="font-mono text-[10px] uppercase text-zinc-500">
+                                  Sumber Dana
+                                </p>
+                                <p className="mt-0.5 text-zinc-200 print:text-black">
+                                  {item.accountName ?? "-"}
+                                </p>
+                              </div>
+                              <div>
+                                <p className="font-mono text-[10px] uppercase text-zinc-500">
+                                  Jumlah
+                                </p>
+                                <p className="mt-0.5 font-mono text-zinc-200 print:text-black">
+                                  {item.quantity
+                                    ? `${item.quantity} ${item.unit ?? ""}`.trim()
+                                    : "-"}
+                                </p>
+                              </div>
+                              <div>
+                                <p className="font-mono text-[10px] uppercase text-zinc-500">
+                                  Total Item
+                                </p>
+                                <p className="mt-0.5 font-mono font-semibold text-[#FACC15] print:text-black">
+                                  {formatRupiah(item.amount)}
+                                </p>
+                              </div>
+                            </div>
+
+                            {itemAttachments.length === 0 ? (
+                              <p className="text-xs italic text-zinc-500">
+                                Belum ada foto nota atau dokumentasi barang untuk item ini.
+                              </p>
+                            ) : (
+                              <div className="grid gap-4 md:grid-cols-2">
+                                {/* Receipt photos for THIS item */}
+                                <div className="space-y-2">
+                                  <p className="flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-[#FACC15] print:text-black">
+                                    <Receipt className="h-3.5 w-3.5" />
+                                    Foto Nota / Struk ({itemReceipts.length})
+                                  </p>
+                                  {itemReceipts.length === 0 ? (
+                                    <p className="rounded-lg border border-dashed border-[#242429] p-3 text-[11px] text-zinc-500">
+                                      Tidak ada lampiran nota.
+                                    </p>
+                                  ) : (
+                                    <div className="grid gap-2.5 sm:grid-cols-2">
+                                      {itemReceipts.map((att) => {
+                                        const url = `/api/public/share/${encodeURIComponent(code)}/attachments/${att.id}`;
+                                        const isPdf = att.mimeType === "application/pdf";
+                                        return (
+                                          <div
+                                            key={att.id}
+                                            className="overflow-hidden rounded-lg border border-[#242429] bg-[#111114]"
+                                          >
+                                            {isPdf ? (
+                                              <a
+                                                href={url}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="flex h-32 flex-col items-center justify-center gap-2 text-zinc-400 hover:text-[#FACC15]"
+                                              >
+                                                <FileText className="h-7 w-7" />
+                                                <span className="font-mono text-[10px]">
+                                                  PDF NOTA
+                                                </span>
+                                              </a>
+                                            ) : (
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  setLightbox({
+                                                    attachment: att,
+                                                    itemDescription: item.description,
+                                                  })
+                                                }
+                                                className="block h-32 w-full overflow-hidden cursor-pointer"
+                                              >
+                                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                                <img
+                                                  src={url}
+                                                  alt={att.originalName}
+                                                  loading="lazy"
+                                                  className="h-full w-full object-cover transition-transform hover:scale-105"
+                                                />
+                                              </button>
+                                            )}
+                                            <div className="flex items-center justify-between gap-2 px-2.5 py-2 text-[10px]">
+                                              <span className="truncate text-zinc-400">
+                                                {formatFileSize(att.sizeBytes)}
+                                              </span>
+                                              <a
+                                                href={url}
+                                                download={att.originalName}
+                                                className="shrink-0 font-mono text-[#FACC15] hover:underline print:hidden"
+                                              >
+                                                Unduh
+                                              </a>
+                                            </div>
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+                                </div>
+
+                                {/* Item photos for THIS item */}
+                                <div className="space-y-2">
+                                  <p className="flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-[#4ADE80] print:text-black">
+                                    <ImageIcon className="h-3.5 w-3.5" />
+                                    Foto Barang / Dokumentasi ({itemPhotos.length})
+                                  </p>
+                                  {itemPhotos.length === 0 ? (
+                                    <p className="rounded-lg border border-dashed border-[#242429] p-3 text-[11px] text-zinc-500">
+                                      Tidak ada foto barang.
+                                    </p>
+                                  ) : (
+                                    <div className="grid gap-2.5 sm:grid-cols-2">
+                                      {itemPhotos.map((att) => {
+                                        const url = `/api/public/share/${encodeURIComponent(code)}/attachments/${att.id}`;
+                                        return (
+                                          <div
+                                            key={att.id}
+                                            className="overflow-hidden rounded-lg border border-[#242429] bg-[#111114]"
+                                          >
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setLightbox({
+                                                  attachment: att,
+                                                  itemDescription: item.description,
+                                                })
+                                              }
+                                              className="block h-32 w-full overflow-hidden cursor-pointer"
+                                            >
+                                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                                              <img
+                                                src={url}
+                                                alt={att.originalName}
+                                                loading="lazy"
+                                                className="h-full w-full object-cover transition-transform hover:scale-105"
+                                              />
+                                            </button>
+                                            <div className="flex items-center justify-between gap-2 px-2.5 py-2 text-[10px]">
+                                              <span className="truncate text-zinc-400">
+                                                {formatFileSize(att.sizeBytes)}
+                                              </span>
+                                              <a
+                                                href={url}
+                                                download={att.originalName}
+                                                className="shrink-0 font-mono text-[#FACC15] hover:underline print:hidden"
+                                              >
+                                                Unduh
+                                              </a>
+                                            </div>
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    </React.Fragment>
+                  );
+                })}
               </tbody>
               <tfoot>
                 <tr className="border-t border-[#FACC15]/30 bg-[#141418] print:border-zinc-400 print:bg-zinc-100">
                   <td
-                    colSpan={5}
+                    colSpan={6}
                     className="px-5 py-4 text-right font-mono text-xs font-semibold uppercase tracking-wider text-zinc-300 print:text-black"
                   >
                     Total Pengeluaran
@@ -204,7 +453,7 @@ export default function PublicShareReportPage() {
                 </tr>
                 {data.summary.budget && (
                   <tr className="border-t border-[#242429] bg-[#0D0D10] text-xs print:border-zinc-300 print:bg-white">
-                    <td colSpan={5} className="px-5 py-2.5 text-right text-zinc-400">
+                    <td colSpan={6} className="px-5 py-2.5 text-right text-zinc-400">
                       Anggaran: {formatRupiah(data.summary.budget)} • Sisa Anggaran
                     </td>
                     <td className="px-5 py-2.5 text-right font-mono font-semibold text-zinc-100 tabular-nums print:text-black">
@@ -218,106 +467,6 @@ export default function PublicShareReportPage() {
             </table>
           </div>
         </Card>
-
-        {/* Attachments Gallery */}
-        {allAttachments.length > 0 && (
-          <div className="space-y-6">
-            {receipts.length > 0 && (
-              <Card className="p-5 print:border-zinc-300 print:bg-white">
-                <h2 className="mb-3 text-sm font-semibold text-zinc-100 print:text-black">
-                  Lampiran Nota / Struk ({receipts.length})
-                </h2>
-                <div className="grid gap-3 sm:grid-cols-3 md:grid-cols-4">
-                  {receipts.map((att) => {
-                    const url = `/api/public/share/${encodeURIComponent(code)}/attachments/${att.id}`;
-                    const isPdf = att.mimeType === "application/pdf";
-                    return (
-                      <div
-                        key={att.id}
-                        className="group overflow-hidden rounded-lg border border-[#242429] bg-[#0D0D10]"
-                      >
-                        {isPdf ? (
-                          <a
-                            href={url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="flex h-32 flex-col items-center justify-center gap-2 text-zinc-400 hover:text-[#FACC15]"
-                          >
-                            <FileText className="h-7 w-7" />
-                            <span className="font-mono text-[10px]">PDF NOTA</span>
-                          </a>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setLightbox(att)}
-                            className="block h-32 w-full overflow-hidden cursor-pointer"
-                          >
-                            <img
-                              src={url}
-                              alt={att.originalName}
-                              className="h-full w-full object-cover transition-transform group-hover:scale-105"
-                            />
-                          </button>
-                        )}
-                        <div className="flex items-center justify-between gap-2 px-2.5 py-2 text-[10px]">
-                          <span className="truncate text-zinc-400">{att.originalName}</span>
-                          <a
-                            href={url}
-                            download={att.originalName}
-                            className="shrink-0 font-mono text-[#FACC15] hover:underline print:hidden"
-                          >
-                            Unduh
-                          </a>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </Card>
-            )}
-
-            {itemPhotos.length > 0 && (
-              <Card className="p-5 print:border-zinc-300 print:bg-white">
-                <h2 className="mb-3 text-sm font-semibold text-zinc-100 print:text-black">
-                  Foto Barang / Dokumentasi ({itemPhotos.length})
-                </h2>
-                <div className="grid gap-3 sm:grid-cols-3 md:grid-cols-4">
-                  {itemPhotos.map((att) => {
-                    const url = `/api/public/share/${encodeURIComponent(code)}/attachments/${att.id}`;
-                    return (
-                      <div
-                        key={att.id}
-                        className="group overflow-hidden rounded-lg border border-[#242429] bg-[#0D0D10]"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => setLightbox(att)}
-                          className="block h-32 w-full overflow-hidden cursor-pointer"
-                        >
-                          <img
-                            src={url}
-                            alt={att.originalName}
-                            className="h-full w-full object-cover transition-transform group-hover:scale-105"
-                          />
-                        </button>
-                        <div className="flex items-center justify-between gap-2 px-2.5 py-2 text-[10px]">
-                          <span className="truncate text-zinc-400">{att.originalName}</span>
-                          <a
-                            href={url}
-                            download={att.originalName}
-                            className="shrink-0 font-mono text-[#FACC15] hover:underline print:hidden"
-                          >
-                            Unduh
-                          </a>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </Card>
-            )}
-          </div>
-        )}
 
         <footer className="mt-8 text-center font-mono text-[10px] text-zinc-600">
           Diterbitkan melalui {data.organization.name} • CCMM Kas Manager
@@ -335,11 +484,13 @@ export default function PublicShareReportPage() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-[#242429] px-4 py-3">
-              <div className="flex items-center gap-2">
+              <div className="flex min-w-0 items-center gap-2">
                 <MonoBadge className="border-[#FACC15]/30 bg-[#FACC15]/10 text-[#FACC15]">
-                  {lightbox.kind}
+                  {lightbox.attachment.kind === "RECEIPT" ? "NOTA" : "BARANG"}
                 </MonoBadge>
-                <span className="truncate text-xs text-zinc-200">{lightbox.originalName}</span>
+                <span className="truncate text-xs font-medium text-zinc-200">
+                  {lightbox.itemDescription}
+                </span>
               </div>
               <button
                 type="button"
@@ -349,9 +500,10 @@ export default function PublicShareReportPage() {
                 <X className="h-4 w-4" />
               </button>
             </div>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src={`/api/public/share/${encodeURIComponent(code)}/attachments/${lightbox.id}`}
-              alt={lightbox.originalName}
+              src={`/api/public/share/${encodeURIComponent(code)}/attachments/${lightbox.attachment.id}`}
+              alt={lightbox.attachment.originalName}
               className="max-h-[78vh] w-auto object-contain"
             />
           </div>

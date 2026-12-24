@@ -7,6 +7,7 @@ import {
   getStorageAdapter,
   validateUploadFile,
 } from "@/lib/storage";
+import { compressImageUploadIfNeeded } from "@/lib/image-compress";
 import { writeAuditLog } from "@/modules/audit/audit-service";
 import type { TenantContext } from "@/modules/auth/tenant-guard";
 
@@ -86,14 +87,19 @@ export async function uploadUserAvatar(
 ) {
   const validated = validateUploadFile(file, "IMAGE");
   const storage = getStorageAdapter();
-  const key = buildUserAvatarStorageKey(userId, validated.safeName);
-  const bytes = new Uint8Array(await file.arrayBuffer());
+  const rawBytes = new Uint8Array(await file.arrayBuffer());
+  const processed = await compressImageUploadIfNeeded({
+    bytes: rawBytes,
+    mimeType: validated.mimeType,
+    filename: validated.safeName,
+  });
+  const key = buildUserAvatarStorageKey(userId, processed.filename);
 
   // Throws 503 STORAGE_NOT_CONFIGURED cleanly when S3/R2 env is unset
   await storage.putObject({
     key,
-    body: bytes,
-    contentType: validated.mimeType,
+    body: processed.bytes,
+    contentType: processed.mimeType,
   });
 
   await prisma.user.update({
@@ -103,8 +109,8 @@ export async function uploadUserAvatar(
 
   return {
     avatarUrl: "/api/v1/me/avatar",
-    sizeBytes: validated.sizeBytes,
-    mimeType: validated.mimeType,
+    sizeBytes: processed.sizeBytes,
+    mimeType: processed.mimeType,
   };
 }
 
@@ -130,18 +136,23 @@ export async function uploadOrgBrandingAsset(
 ) {
   const validated = validateUploadFile(file, "IMAGE");
   const storage = getStorageAdapter();
+  const rawBytes = new Uint8Array(await file.arrayBuffer());
+  const processed = await compressImageUploadIfNeeded({
+    bytes: rawBytes,
+    mimeType: validated.mimeType,
+    filename: validated.safeName,
+  });
   const key = buildOrgStorageKey(
     ctx.organizationId,
     "branding",
-    `${assetKind}-${validated.safeName}`
+    `${assetKind}-${processed.filename}`
   );
-  const bytes = new Uint8Array(await file.arrayBuffer());
 
   // Throws 503 STORAGE_NOT_CONFIGURED cleanly when S3/R2 env is unset
   await storage.putObject({
     key,
-    body: bytes,
-    contentType: validated.mimeType,
+    body: processed.bytes,
+    contentType: processed.mimeType,
   });
 
   await prisma.$transaction(async (tx) => {
@@ -162,8 +173,8 @@ export async function uploadOrgBrandingAsset(
       entityId: ctx.organizationId,
       metadata: {
         assetKind,
-        mimeType: validated.mimeType,
-        sizeBytes: validated.sizeBytes,
+        mimeType: processed.mimeType,
+        sizeBytes: processed.sizeBytes,
       },
       requestId,
     });
@@ -172,8 +183,8 @@ export async function uploadOrgBrandingAsset(
   return {
     assetKind,
     url: `/api/public/branding/${assetKind}?org=${encodeURIComponent(ctx.organization.slug)}`,
-    mimeType: validated.mimeType,
-    sizeBytes: validated.sizeBytes,
+    mimeType: processed.mimeType,
+    sizeBytes: processed.sizeBytes,
   };
 }
 
