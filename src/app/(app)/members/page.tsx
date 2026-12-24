@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Check, Copy, Edit3, Loader2, UserPlus, Users } from "lucide-react";
 import { apiFetch, formatDateId } from "@/components/api-client";
+import { MembersJoinPanel } from "@/components/members-join-panel";
 import { useOrg } from "@/components/org-context";
 import type { MemberItem, MemberStatus, OrgRole } from "@/components/types";
 import {
@@ -158,6 +159,13 @@ export default function MembersPage() {
           </Button>
         }
       />
+
+      {activeOrgId && (
+        <MembersJoinPanel
+          orgId={activeOrgId}
+          onMemberApproved={loadMembers}
+        />
+      )}
 
       {inviteResultToken && (
         <Card glow className="p-4">

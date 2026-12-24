@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   ArrowLeftRight,
   BarChart3,
@@ -12,6 +12,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  Plus,
   ScrollText,
   Settings,
   Tags,
@@ -46,6 +47,7 @@ const NAV_ITEMS: NavItem[] = [
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const {
     user,
     memberships,
@@ -86,6 +88,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
     link.href = `/api/public/branding/favicon?org=${encodeURIComponent(activeSlug)}`;
   }, [activeSlug, activeOrgName, activeHasFavicon, activeHasLogo]);
+
+  useEffect(() => {
+    if (!loading && !error && user && memberships.length === 0) {
+      router.replace("/onboarding");
+    }
+  }, [loading, error, user, memberships.length, router]);
 
   const visibleNavItems = NAV_ITEMS.filter((item) => !item.adminOnly || canManageAdmin);
 
@@ -222,6 +230,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   );
                 })
               )}
+              <Link
+                href="/onboarding"
+                onClick={() => setOrgMenuOpen(false)}
+                className="flex w-full items-center gap-2 border-t border-[#242429] px-3 py-2 text-left text-xs font-medium text-[#FACC15] transition-colors hover:bg-[#1E1E24]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Buat / Gabung Organisasi
+              </Link>
             </div>
           )}
         </div>

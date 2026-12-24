@@ -18,6 +18,7 @@ Dokumen ini menjadi sumber kebenaran progres untuk developer maupun AI coding ag
 | **Milestone 4** | Website UI tema Hitam–Kuning tech (semua halaman inti) | **SELESAI** |
 | **Wave 2 — Tahap 1** | Reset DB (OWNER only), Kustomisasi User/Member, Branding (Logo/Favicon/Nama), Event + Foto Nota/Barang (**SeaweedFS S3** via `@aws-sdk/client-s3`), Share Publik `/share/[code]` | **SELESAI** (detail: [WAVE_2_FEATURES_SPEC.md](WAVE_2_FEATURES_SPEC.md)) |
 | **Wave 2 — Tahap 2** | Migrasi auth adapter lokal → **Clerk** (`@clerk/nextjs 7.15.3`, middleware, sign-in/up, webhook sync terdaftar, Reset DB session support) | **SELESAI** |
+| **Wave 2 — Tahap 3** | **Onboarding** (`/onboarding`: Create Org jadi `OWNER` / Join via kode unik + Approval `OWNER`/`ADMIN` w/ dropdown role & jabatan di `/members`) | **SELESAI** (detail: [ONBOARDING_SPEC.md](ONBOARDING_SPEC.md)) |
 | **Milestone 5** | Integrasi WhatsApp (**Evolution API**) + Redis/BullMQ worker | BELUM |
 | **Milestone 6** | Workflow Builder (`@xyflow/react`) + server runtime engine | BELUM |
 | **Milestone 7** | Hardening, E2E test, backup/restore drill, release produksi | BELUM |
