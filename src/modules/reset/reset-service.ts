@@ -175,7 +175,7 @@ export async function resetOrganizationDatabase(
     });
 
     return counts;
-  });
+  }, { maxWait: 10000, timeout: 30000 });
 
   // Delete tenant storage objects outside DB transaction (best-effort; no-op if unconfigured)
   let deletedStorageObjects = 0;

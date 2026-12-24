@@ -630,7 +630,7 @@ export async function createTransaction(
         isReplay: false,
         data: responseData,
       };
-    });
+    }, { maxWait: 10000, timeout: 25000 });
   } catch (error) {
     // Handle concurrent duplicate idempotency key race condition explicitly
     if (normalizedKey && isPrismaUniqueError(error)) {
