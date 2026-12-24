@@ -14,29 +14,34 @@ import type {
 /*                                 Brand Mark                                 */
 /* -------------------------------------------------------------------------- */
 
-export function BrandMark({ compact = false }: { compact?: boolean }) {
+export function BrandMark({
+  compact = false,
+  className = "",
+}: {
+  compact?: boolean;
+  className?: string;
+}) {
   return (
-    <div className="flex items-center gap-3 select-none">
-      <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#FACC15]/40 bg-[#FACC15] text-[#09090B] shadow-[0_0_20px_rgba(250,204,21,0.22)]">
-        <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.4">
-          <path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5v-9Z" strokeLinejoin="round" />
-          <path d="M8.5 12.2 11 14.5l4.8-5" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      </div>
+    <div
+      className={cn(
+        "flex flex-col select-none",
+        compact ? "items-center" : "items-start gap-1.5",
+        className
+      )}
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src="/logo/muktilabs-trimmed.png"
+        alt="Muktilabs Kas Manager"
+        className={cn(
+          "w-auto object-contain",
+          compact ? "h-6" : "h-8 sm:h-9"
+        )}
+      />
       {!compact && (
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5">
-            <span className="truncate text-sm font-bold tracking-tight text-zinc-100">
-              CCMM
-            </span>
-            <span className="rounded bg-[#FACC15]/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-[#FACC15] border border-[#FACC15]/30">
-              KAS
-            </span>
-          </div>
-          <p className="truncate font-mono text-[10px] uppercase tracking-widest text-zinc-500">
-            Ledger Manager
-          </p>
-        </div>
+        <p className="truncate font-mono text-[10px] font-semibold uppercase tracking-[0.2em] text-[#FACC15]">
+          Muktilabs Kas Manager
+        </p>
       )}
     </div>
   );

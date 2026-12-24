@@ -13,7 +13,7 @@ export function MuktilabsCredit({
       target="_blank"
       rel="noopener noreferrer"
       aria-label="Created by Muktilabs"
-      className={`inline-flex items-center gap-2 font-mono text-[10px] tracking-wide transition-opacity hover:opacity-100 opacity-85 ${
+      className={`inline-flex items-center gap-2.5 font-mono text-[11px] tracking-wide transition-opacity hover:opacity-100 opacity-90 ${
         printLight
           ? "text-zinc-500 print:text-zinc-700"
           : "text-zinc-500"
@@ -22,9 +22,9 @@ export function MuktilabsCredit({
       <span>Created by</span>
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
-        src="/logo/muktilabs.png"
+        src="/logo/muktilabs-trimmed.png"
         alt="Muktilabs"
-        className="h-6 w-auto object-contain sm:h-7"
+        className="h-5 w-auto object-contain sm:h-6"
       />
     </a>
   );

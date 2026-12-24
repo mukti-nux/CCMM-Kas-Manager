@@ -18,7 +18,7 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "CCMM Kas Manager",
+  title: "Muktilabs Kas Manager",
   description: "Sistem manajemen kas masuk dan keluar multi-organisasi berbasis ledger.",
 };
 

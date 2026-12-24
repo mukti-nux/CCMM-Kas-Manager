@@ -470,7 +470,7 @@ export default function PublicShareReportPage() {
 
         <footer className="mt-8 flex flex-col items-center justify-center gap-2 border-t border-[#242429]/60 pt-5 text-center font-mono text-[10px] text-zinc-600 print:border-zinc-300 print:text-zinc-700">
           <span>
-            Diterbitkan melalui {data.organization.name} • CCMM Kas Manager
+            Diterbitkan melalui {data.organization.name} • Muktilabs Kas Manager
           </span>
           <MuktilabsCredit printLight />
         </footer>
