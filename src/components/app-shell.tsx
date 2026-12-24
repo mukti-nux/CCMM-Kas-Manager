@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { useOrg } from "./org-context";
+import { MuktilabsCredit } from "./muktilabs-credit";
 import { BrandMark, Button, ErrorState, RoleBadge, Skeleton } from "./ui";
 
 interface NavItem {
@@ -364,6 +365,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             children
           )}
         </main>
+
+        <footer className="border-t border-[#242429]/60 px-4 py-4 lg:px-8">
+          <div className="mx-auto flex max-w-7xl items-center justify-center sm:justify-end">
+            <MuktilabsCredit />
+          </div>
+        </footer>
       </div>
     </div>
   );

@@ -16,6 +16,7 @@ import {
 import { apiFetch, downloadCsv, formatDateId } from "@/components/api-client";
 import type { PublicShareReportData, TransactionAttachmentItem } from "@/components/types";
 import { BrandMark, Button, Card, MonoBadge, Skeleton } from "@/components/ui";
+import { MuktilabsCredit } from "@/components/muktilabs-credit";
 import { formatRupiah } from "@/lib/money";
 
 export default function PublicShareReportPage() {
@@ -173,7 +174,7 @@ export default function PublicShareReportPage() {
             </div>
           </div>
 
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto print:overflow-visible">
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-[#242429] bg-[#0D0D10] font-mono text-[10px] uppercase tracking-wider text-zinc-500 print:border-zinc-300 print:bg-zinc-100">
@@ -256,7 +257,7 @@ export default function PublicShareReportPage() {
                       <tr
                         className={`${
                           isExpanded ? "table-row" : "hidden print:table-row"
-                        } bg-[#0B0B0E] print:bg-zinc-50`}
+                        } bg-[#0B0B0E] print:bg-zinc-50 print:break-inside-avoid`}
                       >
                         <td colSpan={7} className="px-5 py-4">
                           <div className="space-y-4">
@@ -439,37 +440,39 @@ export default function PublicShareReportPage() {
                   );
                 })}
               </tbody>
-              <tfoot>
-                <tr className="border-t border-[#FACC15]/30 bg-[#141418] print:border-zinc-400 print:bg-zinc-100">
-                  <td
-                    colSpan={6}
-                    className="px-5 py-4 text-right font-mono text-xs font-semibold uppercase tracking-wider text-zinc-300 print:text-black"
-                  >
-                    Total Pengeluaran
-                  </td>
-                  <td className="whitespace-nowrap px-5 py-4 text-right font-mono text-lg font-bold text-[#FACC15] tabular-nums print:text-black">
-                    {formatRupiah(data.summary.totalExpense)}
-                  </td>
-                </tr>
-                {data.summary.budget && (
-                  <tr className="border-t border-[#242429] bg-[#0D0D10] text-xs print:border-zinc-300 print:bg-white">
-                    <td colSpan={6} className="px-5 py-2.5 text-right text-zinc-400">
-                      Anggaran: {formatRupiah(data.summary.budget)} • Sisa Anggaran
-                    </td>
-                    <td className="px-5 py-2.5 text-right font-mono font-semibold text-zinc-100 tabular-nums print:text-black">
-                      {data.summary.remainingBudget
-                        ? formatRupiah(data.summary.remainingBudget)
-                        : "-"}
-                    </td>
-                  </tr>
-                )}
-              </tfoot>
             </table>
+          </div>
+
+          {/* Total block rendered OUTSIDE <tfoot> so print/PDF displays it ONCE at the very end */}
+          <div className="border-t border-[#FACC15]/30 bg-[#141418] px-5 py-4 print:break-inside-avoid print:border-zinc-400 print:bg-zinc-100">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span className="font-mono text-xs font-semibold uppercase tracking-wider text-zinc-300 print:text-black">
+                Total Pengeluaran
+              </span>
+              <span className="font-mono text-lg font-bold text-[#FACC15] tabular-nums print:text-black">
+                {formatRupiah(data.summary.totalExpense)}
+              </span>
+            </div>
+            {data.summary.budget && (
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-3 border-t border-[#242429] pt-2.5 text-xs print:border-zinc-300">
+                <span className="text-zinc-400 print:text-zinc-700">
+                  Anggaran: {formatRupiah(data.summary.budget)} • Sisa Anggaran
+                </span>
+                <span className="font-mono font-semibold text-zinc-100 tabular-nums print:text-black">
+                  {data.summary.remainingBudget
+                    ? formatRupiah(data.summary.remainingBudget)
+                    : "-"}
+                </span>
+              </div>
+            )}
           </div>
         </Card>
 
-        <footer className="mt-8 text-center font-mono text-[10px] text-zinc-600">
-          Diterbitkan melalui {data.organization.name} • CCMM Kas Manager
+        <footer className="mt-8 flex flex-col items-center justify-center gap-2 border-t border-[#242429]/60 pt-5 text-center font-mono text-[10px] text-zinc-600 print:border-zinc-300 print:text-zinc-700">
+          <span>
+            Diterbitkan melalui {data.organization.name} • CCMM Kas Manager
+          </span>
+          <MuktilabsCredit printLight />
         </footer>
       </div>
 
