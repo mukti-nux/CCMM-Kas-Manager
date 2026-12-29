@@ -2,6 +2,7 @@ import { fail, ok } from "@/lib/api-response";
 import { PERMISSIONS } from "@/modules/auth/permissions";
 import { getRequestId, requireTenantContext } from "@/modules/auth/tenant-guard";
 import {
+  deleteTransaction,
   getTransactionDetail,
   updateTransactionMetadata,
 } from "@/modules/transactions/transaction-service";
@@ -37,6 +38,21 @@ export async function PATCH(request: Request, { params }: Params) {
       getRequestId(request)
     );
     return ok(updated);
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function DELETE(request: Request, { params }: Params) {
+  try {
+    const { orgId, id } = await params;
+    const ctx = await requireTenantContext(
+      request,
+      orgId,
+      PERMISSIONS.TRANSACTIONS_VOID
+    );
+    const result = await deleteTransaction(ctx, id, getRequestId(request));
+    return ok(result);
   } catch (error) {
     return fail(error);
   }

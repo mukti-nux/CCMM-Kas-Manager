@@ -1,7 +1,8 @@
 import { Prisma, type TransactionStatus, type TransactionType } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { AppError, ERROR_CODES } from "@/lib/errors";
 import { addMoney, formatMoneyString, subMoney, toDecimal } from "@/lib/money";
-import type { TenantContext } from "@/modules/auth/tenant-guard";
+import { assertValidUuid, type TenantContext } from "@/modules/auth/tenant-guard";
 import {
   calculateBalanceFromTotals,
   type CashAccountBalanceInput,
@@ -333,6 +334,19 @@ export async function getDashboardSummary(
   ctx: TenantContext,
   query: ReportFilterQuery = {}
 ) {
+  const rawAccountId = query.accountId?.trim() || "";
+  const selectedAccountId =
+    rawAccountId && rawAccountId.toLowerCase() !== "all" ? rawAccountId : null;
+
+  if (selectedAccountId) {
+    assertValidUuid(selectedAccountId, "accountId");
+  }
+
+  const scopedQuery: ReportFilterQuery = {
+    ...query,
+    accountId: selectedAccountId,
+  };
+
   // Fetch all accounts once in parallel with independent dashboard queries (Hop 1),
   // then compute current balances and period summary reusing those accounts (Hop 2).
   const [allAccounts, cashflow, expenseByCategory, recentRows] = await Promise.all([
@@ -348,10 +362,13 @@ export async function getDashboardSummary(
         isActive: true,
       },
     }),
-    getCashflowSeries(ctx, { ...query, granularity: "day" }),
-    getCategoryBreakdown(ctx, { ...query, type: "EXPENSE" }),
+    getCashflowSeries(ctx, { ...scopedQuery, granularity: "day" }),
+    getCategoryBreakdown(ctx, { ...scopedQuery, type: "EXPENSE" }),
     prisma.cashTransaction.findMany({
-      where: { organizationId: ctx.organizationId },
+      where: {
+        organizationId: ctx.organizationId,
+        ...(selectedAccountId ? { accountId: selectedAccountId } : {}),
+      },
       orderBy: [{ occurredAt: "desc" }, { createdAt: "desc" }],
       take: 8,
       select: {
@@ -401,13 +418,22 @@ export async function getDashboardSummary(
     }),
   ]);
 
+  if (selectedAccountId && !allAccounts.some((acc) => acc.id === selectedAccountId)) {
+    throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Rekening tidak ditemukan.");
+  }
+
   const [balances, summary] = await Promise.all([
     getOrganizationBalances(ctx.organizationId, {
       includeInactive: false,
       accounts: allAccounts,
     }),
-    getPeriodSummary(ctx, query, { accounts: allAccounts }),
+    getPeriodSummary(ctx, scopedQuery, { accounts: allAccounts }),
   ]);
+
+  const totalBalance = selectedAccountId
+    ? (balances.accounts.find((acc) => acc.id === selectedAccountId)?.currentBalance ??
+        "0.00")
+    : balances.totalBalance;
 
   return {
     organization: {
@@ -416,7 +442,8 @@ export async function getDashboardSummary(
       currency: ctx.organization.currency,
       timezone: ctx.organization.timezone,
     },
-    totalBalance: balances.totalBalance,
+    selectedAccountId,
+    totalBalance,
     accounts: balances.accounts,
     periodSummary: summary,
     cashflow: cashflow.series,

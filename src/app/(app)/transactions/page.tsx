@@ -95,11 +95,12 @@ export default function TransactionsPage() {
   const [editReason, setEditReason] = useState("");
   const [actionBusy, setActionBusy] = useState(false);
 
-  // Void & Reverse dialogs (NO physical delete!)
+  // Void, Reverse & Delete dialogs
   const [voidOpen, setVoidOpen] = useState(false);
   const [voidReason, setVoidReason] = useState("");
   const [reverseOpen, setReverseOpen] = useState(false);
   const [reverseReason, setReverseReason] = useState("");
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [uploadingAttKind, setUploadingAttKind] = useState<AttachmentKind | null>(null);
   const [attStorageNotice, setAttStorageNotice] = useState<string | null>(null);
@@ -325,6 +326,25 @@ export default function TransactionsPage() {
       await Promise.all([loadTransactions(), openDetail(selectedTx)]);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Gagal melakukan reversal transaksi.");
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleDeleteTransaction = async () => {
+    if (!activeOrgId || !selectedTx) return;
+    setActionBusy(true);
+    setActionError(null);
+    try {
+      await apiFetch(`/api/v1/organizations/${activeOrgId}/transactions/${selectedTx.id}`, {
+        method: "DELETE",
+      });
+      toast("Transaksi berhasil dihapus dan saldo rekening otomatis dikembalikan.", "success");
+      setDeleteOpen(false);
+      setSelectedTx(null);
+      await loadTransactions();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Gagal menghapus transaksi.");
     } finally {
       setActionBusy(false);
     }
@@ -859,51 +879,66 @@ export default function TransactionsPage() {
               </div>
             )}
 
-            {/* Ledger Actions — NO hard delete! Only Edit Metadata, Void, Reverse */}
-            {canWriteFinance && !isVoided && (
+            {/* Ledger Actions */}
+            {canWriteFinance && (
               <div className="space-y-2 border-t border-[#242429] pt-4">
                 <p className="font-mono text-[10px] uppercase tracking-wider text-zinc-500">
-                  Aksi Ledger (Audit-Safe)
+                  Aksi Transaksi
                 </p>
                 <div className="flex flex-wrap gap-2">
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => {
-                      setEditDesc(selectedTx.description);
-                      setEditCategoryId(selectedTx.categoryId ?? "");
-                      setEditReason("");
-                      setActionError(null);
-                      setEditOpen(true);
-                    }}
-                  >
-                    <Edit3 className="h-3.5 w-3.5" />
-                    Edit Metadata
-                  </Button>
+                  {!isVoided && (
+                    <>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          setEditDesc(selectedTx.description);
+                          setEditCategoryId(selectedTx.categoryId ?? "");
+                          setEditReason("");
+                          setActionError(null);
+                          setEditOpen(true);
+                        }}
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                        Edit Metadata
+                      </Button>
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        onClick={() => {
+                          setVoidReason("");
+                          setActionError(null);
+                          setVoidOpen(true);
+                        }}
+                      >
+                        <Ban className="h-3.5 w-3.5" />
+                        Void Transaksi
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={isReversed}
+                        onClick={() => {
+                          setReverseReason("");
+                          setActionError(null);
+                          setReverseOpen(true);
+                        }}
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        {isReversed ? "Sudah Di-Reverse" : "Reverse Penuh"}
+                      </Button>
+                    </>
+                  )}
                   <Button
                     variant="danger"
                     size="sm"
                     onClick={() => {
-                      setVoidReason("");
                       setActionError(null);
-                      setVoidOpen(true);
+                      setDeleteOpen(true);
                     }}
                   >
-                    <Ban className="h-3.5 w-3.5" />
-                    Void Transaksi
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={isReversed}
-                    onClick={() => {
-                      setReverseReason("");
-                      setActionError(null);
-                      setReverseOpen(true);
-                    }}
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    {isReversed ? "Sudah Di-Reverse" : "Reverse Penuh"}
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Hapus
                   </Button>
                 </div>
               </div>
@@ -1089,6 +1124,58 @@ export default function TransactionsPage() {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Delete Transaction Confirmation Modal */}
+      <Modal
+        open={deleteOpen}
+        onClose={() => !actionBusy && setDeleteOpen(false)}
+        title="Hapus Transaksi Permanen"
+        description="Tindakan ini tidak dapat dibatalkan."
+      >
+        {selectedTx && (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-[#F43F5E]/35 bg-[#F43F5E]/10 p-4 text-xs">
+              <p className="font-semibold text-zinc-100">{selectedTx.description}</p>
+              <p
+                className={`mt-1 font-mono text-base font-bold tabular-nums ${
+                  selectedTx.type === "INCOME" ? "text-[#4ADE80]" : "text-[#FB7185]"
+                }`}
+              >
+                {selectedTx.type === "INCOME" ? "+" : "-"}
+                {formatRupiah(selectedTx.amount)}
+              </p>
+              <p className="mt-2 text-zinc-300">
+                Menghapus transaksi akan menghapus data beserta lampirannya secara permanen dan
+                otomatis mengembalikan saldo rekening{" "}
+                <strong className="text-zinc-100">{selectedTx.account?.name ?? "-"}</strong>.
+              </p>
+            </div>
+            {actionError && (
+              <div className="rounded-lg border border-[#F43F5E]/40 bg-[#F43F5E]/10 px-3 py-2 text-xs text-[#FB7185]">
+                {actionError}
+              </div>
+            )}
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="secondary"
+                onClick={() => setDeleteOpen(false)}
+                disabled={actionBusy}
+              >
+                Batal
+              </Button>
+              <Button
+                variant="danger"
+                onClick={() => void handleDeleteTransaction()}
+                disabled={actionBusy}
+              >
+                {actionBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <Trash2 className="h-3.5 w-3.5" />
+                Hapus Transaksi
+              </Button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

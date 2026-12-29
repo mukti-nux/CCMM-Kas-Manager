@@ -14,7 +14,10 @@ export async function GET(request: Request, { params }: Params) {
     const url = new URL(request.url);
     const from = url.searchParams.get("from");
     const to = url.searchParams.get("to");
-    const data = await getDashboardSummary(ctx, { from, to });
+    const rawAccountId = url.searchParams.get("accountId")?.trim();
+    const accountId =
+      rawAccountId && rawAccountId.toLowerCase() !== "all" ? rawAccountId : null;
+    const data = await getDashboardSummary(ctx, { from, to, accountId });
     return ok(data);
   } catch (error) {
     return fail(error);

@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import {
   ArrowLeft,
   Check,
@@ -12,11 +12,13 @@ import {
   Loader2,
   Plus,
   Share2,
+  Trash2,
 } from "lucide-react";
 import { apiFetch, formatDateId, formatShortId, isAbortError } from "@/components/api-client";
 import { useOrg } from "@/components/org-context";
 import type {
   CashAccountItem,
+  CashTransactionItem,
   CategoryItem,
   EventDetail,
 } from "@/components/types";
@@ -44,6 +46,7 @@ const TransactionModal = dynamic(
 
 export default function EventDetailPage() {
   const params = useParams<{ id: string }>();
+  const router = useRouter();
   const eventId = params?.id;
   const { activeOrgId, canWriteFinance, canManageAdmin } = useOrg();
   const { toast } = useToast();
@@ -55,6 +58,14 @@ export default function EventDetailPage() {
   const [error, setError] = useState<string | null>(null);
 
   const [txModalOpen, setTxModalOpen] = useState(false);
+
+  // Delete event & delete transaction dialogs
+  const [deleteEventOpen, setDeleteEventOpen] = useState(false);
+  const [deletingEvent, setDeletingEvent] = useState(false);
+  const [deleteEventError, setDeleteEventError] = useState<string | null>(null);
+  const [deleteTxTarget, setDeleteTxTarget] = useState<CashTransactionItem | null>(null);
+  const [deletingTx, setDeletingTx] = useState(false);
+  const [deleteTxError, setDeleteTxError] = useState<string | null>(null);
 
   // Share link modal
   const [shareOpen, setShareOpen] = useState(false);
@@ -179,6 +190,43 @@ export default function EventDetailPage() {
     window.setTimeout(() => setCopied(false), 1800);
   };
 
+  const handleDeleteEvent = async () => {
+    if (!activeOrgId || !detail) return;
+    setDeletingEvent(true);
+    setDeleteEventError(null);
+    try {
+      await apiFetch(`/api/v1/organizations/${activeOrgId}/events/${detail.id}`, {
+        method: "DELETE",
+      });
+      toast("Event beserta seluruh transaksinya berhasil dihapus.", "success");
+      setDeleteEventOpen(false);
+      router.push("/events");
+    } catch (err) {
+      setDeleteEventError(err instanceof Error ? err.message : "Gagal menghapus event.");
+    } finally {
+      setDeletingEvent(false);
+    }
+  };
+
+  const handleDeleteTransaction = async () => {
+    if (!activeOrgId || !deleteTxTarget) return;
+    setDeletingTx(true);
+    setDeleteTxError(null);
+    try {
+      await apiFetch(
+        `/api/v1/organizations/${activeOrgId}/transactions/${deleteTxTarget.id}`,
+        { method: "DELETE" }
+      );
+      toast("Transaksi berhasil dihapus dan saldo rekening diperbarui.", "success");
+      setDeleteTxTarget(null);
+      await loadDetail();
+    } catch (err) {
+      setDeleteTxError(err instanceof Error ? err.message : "Gagal menghapus transaksi.");
+    } finally {
+      setDeletingTx(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="space-y-6">
@@ -246,10 +294,22 @@ export default function EventDetailPage() {
                 </Button>
               )}
               {canWriteFinance && (
-                <Button onClick={openTxModal}>
-                  <Plus className="h-4 w-4" />
-                  Catat Belanja
-                </Button>
+                <>
+                  <Button
+                    variant="danger"
+                    onClick={() => {
+                      setDeleteEventError(null);
+                      setDeleteEventOpen(true);
+                    }}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    Hapus Event
+                  </Button>
+                  <Button onClick={openTxModal}>
+                    <Plus className="h-4 w-4" />
+                    Catat Belanja
+                  </Button>
+                </>
               )}
             </>
           }
@@ -316,6 +376,7 @@ export default function EventDetailPage() {
                   <th className="px-4 py-3">Tipe</th>
                   <th className="px-4 py-3">Status</th>
                   <th className="px-5 py-3 text-right">Nominal</th>
+                  {canWriteFinance && <th className="px-4 py-3 text-right">Aksi</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1D1D22]">
@@ -359,6 +420,22 @@ export default function EventDetailPage() {
                       {tx.type === "INCOME" ? "+" : "-"}
                       {formatRupiah(tx.amount)}
                     </td>
+                    {canWriteFinance && (
+                      <td className="whitespace-nowrap px-4 py-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDeleteTxError(null);
+                            setDeleteTxTarget(tx);
+                          }}
+                          className="inline-flex rounded-md p-1.5 text-zinc-500 transition-colors hover:bg-[#F43F5E]/15 hover:text-[#FB7185] cursor-pointer"
+                          aria-label={`Hapus transaksi ${tx.description}`}
+                          title="Hapus transaksi"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -464,6 +541,102 @@ export default function EventDetailPage() {
               </Button>
             </div>
           </form>
+        )}
+      </Modal>
+
+      {/* Delete Event Confirmation Modal */}
+      <Modal
+        open={deleteEventOpen}
+        onClose={() => !deletingEvent && setDeleteEventOpen(false)}
+        title="Hapus Event"
+        description="Tindakan ini tidak dapat dibatalkan."
+      >
+        <div className="space-y-4">
+          <div className="rounded-xl border border-[#F43F5E]/35 bg-[#F43F5E]/10 p-4 text-xs">
+            <p className="text-sm font-semibold text-zinc-100">{detail.name}</p>
+            <p className="mt-1 font-mono text-[11px] text-zinc-400">
+              Jumlah transaksi: <strong className="text-zinc-200">{txCount}</strong> item
+            </p>
+            <p className="mt-2 text-zinc-300">
+              Semua transaksi di dalam event ini akan ikut dihapus dan saldo rekening akan
+              otomatis dikembalikan.
+            </p>
+          </div>
+          {deleteEventError && (
+            <div className="rounded-lg border border-[#F43F5E]/40 bg-[#F43F5E]/10 px-3 py-2 text-xs text-[#FB7185]">
+              {deleteEventError}
+            </div>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="secondary"
+              onClick={() => setDeleteEventOpen(false)}
+              disabled={deletingEvent}
+            >
+              Batal
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => void handleDeleteEvent()}
+              disabled={deletingEvent}
+            >
+              {deletingEvent && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              <Trash2 className="h-3.5 w-3.5" />
+              Hapus Event
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Delete Transaction Confirmation Modal */}
+      <Modal
+        open={Boolean(deleteTxTarget)}
+        onClose={() => !deletingTx && setDeleteTxTarget(null)}
+        title="Hapus Transaksi Permanen"
+        description="Tindakan ini tidak dapat dibatalkan."
+      >
+        {deleteTxTarget && (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-[#F43F5E]/35 bg-[#F43F5E]/10 p-4 text-xs">
+              <p className="font-semibold text-zinc-100">{deleteTxTarget.description}</p>
+              <p
+                className={`mt-1 font-mono text-base font-bold tabular-nums ${
+                  deleteTxTarget.type === "INCOME" ? "text-[#4ADE80]" : "text-[#FB7185]"
+                }`}
+              >
+                {deleteTxTarget.type === "INCOME" ? "+" : "-"}
+                {formatRupiah(deleteTxTarget.amount)}
+              </p>
+              <p className="mt-2 text-zinc-300">
+                Menghapus transaksi akan menghapus data secara permanen dan otomatis mengembalikan
+                saldo rekening{" "}
+                <strong className="text-zinc-100">{deleteTxTarget.account?.name ?? "-"}</strong>.
+              </p>
+            </div>
+            {deleteTxError && (
+              <div className="rounded-lg border border-[#F43F5E]/40 bg-[#F43F5E]/10 px-3 py-2 text-xs text-[#FB7185]">
+                {deleteTxError}
+              </div>
+            )}
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="secondary"
+                onClick={() => setDeleteTxTarget(null)}
+                disabled={deletingTx}
+              >
+                Batal
+              </Button>
+              <Button
+                variant="danger"
+                onClick={() => void handleDeleteTransaction()}
+                disabled={deletingTx}
+              >
+                {deletingTx && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <Trash2 className="h-3.5 w-3.5" />
+                Hapus Transaksi
+              </Button>
+            </div>
+          </div>
         )}
       </Modal>
     </div>

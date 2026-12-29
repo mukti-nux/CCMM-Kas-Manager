@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { AppError, ERROR_CODES } from "@/lib/errors";
 import { addMoney, formatMoneyString, subMoney, toDecimal } from "@/lib/money";
+import { getStorageAdapter } from "@/lib/storage";
 import { writeAuditLog } from "@/modules/audit/audit-service";
 import { assertValidUuid, type TenantContext } from "@/modules/auth/tenant-guard";
 
@@ -546,5 +547,150 @@ export async function updateEvent(
     budget: updated.budget ? formatMoneyString(updated.budget.toString()) : null,
     status: updated.status,
     updatedAt: updated.updatedAt.toISOString(),
+  };
+}
+
+/**
+ * Permanently deletes an Event along with all its transactions, attachments,
+ * revisions, and public share links inside a single DB transaction so account
+ * balances automatically revert without violating any Restrict foreign keys.
+ */
+export async function deleteEvent(
+  ctx: TenantContext,
+  eventId: string,
+  requestId?: string
+) {
+  assertValidUuid(eventId, "eventId");
+
+  const result = await prisma.$transaction(async (tx) => {
+    const event = await tx.event.findFirst({
+      where: {
+        id: eventId,
+        organizationId: ctx.organizationId,
+      },
+      select: {
+        id: true,
+        name: true,
+        status: true,
+      },
+    });
+
+    if (!event) {
+      throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Event tidak ditemukan.");
+    }
+
+    const eventTransactions = await tx.cashTransaction.findMany({
+      where: {
+        organizationId: ctx.organizationId,
+        eventId: event.id,
+      },
+      select: {
+        id: true,
+        amount: true,
+        type: true,
+        status: true,
+      },
+    });
+
+    const txIds = eventTransactions.map((t) => t.id);
+
+    const attachments =
+      txIds.length > 0
+        ? await tx.transactionAttachment.findMany({
+            where: {
+              organizationId: ctx.organizationId,
+              transactionId: { in: txIds },
+            },
+            select: { storageKey: true },
+          })
+        : [];
+    const storageKeys = attachments.map((a) => a.storageKey);
+
+    if (txIds.length > 0) {
+      await tx.cashTransaction.updateMany({
+        where: {
+          organizationId: ctx.organizationId,
+          reversalOfTransactionId: { in: txIds },
+        },
+        data: { reversalOfTransactionId: null },
+      });
+
+      await tx.transactionDraft.updateMany({
+        where: {
+          organizationId: ctx.organizationId,
+          postedTransactionId: { in: txIds },
+        },
+        data: { postedTransactionId: null },
+      });
+
+      await tx.transactionAttachment.deleteMany({
+        where: {
+          organizationId: ctx.organizationId,
+          transactionId: { in: txIds },
+        },
+      });
+
+      await tx.transactionRevision.deleteMany({
+        where: {
+          organizationId: ctx.organizationId,
+          transactionId: { in: txIds },
+        },
+      });
+
+      await tx.cashTransaction.deleteMany({
+        where: {
+          organizationId: ctx.organizationId,
+          id: { in: txIds },
+        },
+      });
+    }
+
+    await tx.publicReportLink.deleteMany({
+      where: {
+        organizationId: ctx.organizationId,
+        eventId: event.id,
+      },
+    });
+
+    await tx.event.delete({
+      where: { id: event.id },
+    });
+
+    await writeAuditLog(tx, {
+      organizationId: ctx.organizationId,
+      actorType: "USER",
+      actorUserId: ctx.user.id,
+      action: "EVENT_DELETED",
+      entityType: "Event",
+      entityId: event.id,
+      metadata: {
+        name: event.name,
+        status: event.status,
+        deletedTransactionCount: txIds.length,
+      },
+      requestId,
+    });
+
+    return {
+      deletedId: event.id,
+      deletedTransactionCount: txIds.length,
+      storageKeys,
+    };
+  });
+
+  if (result.storageKeys.length > 0) {
+    try {
+      const storage = getStorageAdapter();
+      await Promise.allSettled(
+        result.storageKeys.map((key) => storage.deleteObject(key))
+      );
+    } catch {
+      // Storage cleanup is best-effort if provider is unconfigured
+    }
+  }
+
+  return {
+    deletedId: result.deletedId,
+    deletedTransactionCount: result.deletedTransactionCount,
   };
 }

@@ -28,6 +28,7 @@ import {
   ErrorState,
   MonoBadge,
   PageHeader,
+  Select,
   Skeleton,
   SourceBadge,
   StatusBadge,
@@ -54,17 +55,61 @@ function AccountIcon({ type }: { type: AccountType }) {
   return <Wallet className="h-4 w-4 text-[#FACC15]" />;
 }
 
+function getDashboardAccountStorageKey(orgId: string) {
+  return `ccmm_dashboard_account_${orgId}`;
+}
+
+function readStoredDashboardAccount(orgId: string | null): string {
+  if (!orgId || typeof window === "undefined") return "";
+  try {
+    return window.localStorage.getItem(getDashboardAccountStorageKey(orgId)) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function writeStoredDashboardAccount(orgId: string | null, accountId: string) {
+  if (!orgId || typeof window === "undefined") return;
+  try {
+    const key = getDashboardAccountStorageKey(orgId);
+    if (accountId) {
+      window.localStorage.setItem(key, accountId);
+    } else {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // ignore storage errors in restricted environments
+  }
+}
+
 export default function DashboardPage() {
   const { activeOrgId, activeMembership, canWriteFinance } = useOrg();
   const [data, setData] = useState<DashboardData | null>(null);
   const [accounts, setAccounts] = useState<CashAccountItem[]>([]);
   const [categories, setCategories] = useState<CategoryItem[]>([]);
+  const [selectedAccountId, setSelectedAccountId] = useState<string>(() =>
+    readStoredDashboardAccount(activeOrgId)
+  );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const activeOrgIdRef = useRef(activeOrgId);
   activeOrgIdRef.current = activeOrgId;
+
+  useEffect(() => {
+    setAccounts([]);
+    setCategories([]);
+    setSelectedAccountId(readStoredDashboardAccount(activeOrgId));
+  }, [activeOrgId]);
+
+  const handleAccountFilterChange = useCallback(
+    (nextAccountId: string) => {
+      setSelectedAccountId(nextAccountId);
+      writeStoredDashboardAccount(activeOrgId, nextAccountId);
+    },
+    [activeOrgId]
+  );
 
   const loadDashboard = useCallback(
     async (externalSignal?: AbortSignal) => {
@@ -80,14 +125,32 @@ export default function DashboardPage() {
       setLoading(true);
       setError(null);
       try {
+        const qs = selectedAccountId
+          ? `?accountId=${encodeURIComponent(selectedAccountId)}`
+          : "";
         const dash = await apiFetch<DashboardData>(
-          `/api/v1/organizations/${activeOrgId}/dashboard`,
+          `/api/v1/organizations/${activeOrgId}/dashboard${qs}`,
           { signal }
         );
         if (signal.aborted) return;
+        if (
+          selectedAccountId &&
+          dash.accounts &&
+          !dash.accounts.some((acc) => acc.id === selectedAccountId)
+        ) {
+          writeStoredDashboardAccount(activeOrgId, "");
+          setSelectedAccountId("");
+          return;
+        }
         setData(dash);
       } catch (err) {
         if (isAbortError(err) || signal.aborted) return;
+        if (selectedAccountId) {
+          // Stored or deleted accountId from another org/session -> safely recover to Semua Rekening
+          writeStoredDashboardAccount(activeOrgId, "");
+          setSelectedAccountId("");
+          return;
+        }
         setError(err instanceof Error ? err.message : "Gagal memuat ringkasan dashboard.");
       } finally {
         if (!signal.aborted) {
@@ -95,7 +158,7 @@ export default function DashboardPage() {
         }
       }
     },
-    [activeOrgId]
+    [activeOrgId, selectedAccountId]
   );
 
   const loadModalMetadata = useCallback(async () => {
@@ -124,8 +187,6 @@ export default function DashboardPage() {
   }, [loadModalMetadata]);
 
   useEffect(() => {
-    setAccounts([]);
-    setCategories([]);
     const controller = new AbortController();
     abortRef.current?.abort();
     abortRef.current = controller;
@@ -186,6 +247,9 @@ export default function DashboardPage() {
   const netCashflow = data.periodSummary?.netCashflow ?? data.netCashflow ?? "0";
   const currency = data.organization?.currency ?? data.periodSummary?.currency ?? data.currency ?? "IDR";
   const netIsPositive = !isNegativeAmount(netCashflow);
+  const selectedAccount = selectedAccountId
+    ? data.accounts?.find((acc) => acc.id === selectedAccountId) ?? null
+    : null;
 
   return (
     <div className="space-y-6">
@@ -194,12 +258,27 @@ export default function DashboardPage() {
         title="Dashboard Kas"
         description={`Posisi kas dan arus ledger untuk ${activeMembership?.organization.name ?? "organisasi"}`}
         actions={
-          canWriteFinance ? (
-            <Button onClick={openTransactionModal}>
-              <Plus className="h-4 w-4" />
-              Catat Transaksi
-            </Button>
-          ) : undefined
+          <div className="flex flex-col items-end gap-2">
+            {canWriteFinance && (
+              <Button onClick={openTransactionModal}>
+                <Plus className="h-4 w-4" />
+                Catat Transaksi
+              </Button>
+            )}
+            <Select
+              aria-label="Filter rekening dashboard"
+              className="h-8 w-48 text-xs"
+              value={selectedAccountId}
+              onChange={(e) => handleAccountFilterChange(e.target.value)}
+            >
+              <option value="">Semua Rekening</option>
+              {(data.accounts ?? []).map((acc) => (
+                <option key={acc.id} value={acc.id}>
+                  {acc.name} ({acc.type})
+                </option>
+              ))}
+            </Select>
+          </div>
         }
       />
 
@@ -207,7 +286,9 @@ export default function DashboardPage() {
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Card glow className="p-5">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-zinc-400">Total Saldo</span>
+            <span className="text-xs font-medium text-zinc-400">
+              {selectedAccount ? `Saldo ${selectedAccount.name}` : "Total Saldo"}
+            </span>
             <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#FACC15]/30 bg-[#FACC15]/10 text-[#FACC15]">
               <Wallet className="h-4 w-4" />
             </span>
@@ -216,7 +297,9 @@ export default function DashboardPage() {
             {formatRupiah(data.totalBalance ?? "0")}
           </p>
           <p className="mt-1 font-mono text-[10px] uppercase tracking-wider text-zinc-500">
-            {data.accounts?.length ?? 0} rekening • {currency}
+            {selectedAccount
+              ? `${selectedAccount.name} (${selectedAccount.type}) • ${currency}`
+              : `${data.accounts?.length ?? 0} rekening • ${currency}`}
           </p>
         </Card>
 
@@ -292,27 +375,34 @@ export default function DashboardPage() {
           />
         ) : (
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {data.accounts.map((acc) => (
-              <Card
-                key={acc.id}
-                className="flex items-center justify-between gap-3 p-4 transition-colors hover:border-[#32323A]"
-              >
-                <div className="flex min-w-0 items-center gap-3">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#242429] bg-[#18181C]">
-                    <AccountIcon type={acc.type} />
+            {data.accounts.map((acc) => {
+              const isSelected = selectedAccountId === acc.id;
+              return (
+                <Card
+                  key={acc.id}
+                  className={`flex items-center justify-between gap-3 p-4 transition-colors ${
+                    isSelected
+                      ? "border-[#FACC15]/60 bg-[#FACC15]/5"
+                      : "hover:border-[#32323A]"
+                  }`}
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#242429] bg-[#18181C]">
+                      <AccountIcon type={acc.type} />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-semibold text-zinc-100">{acc.name}</p>
+                      <MonoBadge className="mt-1 border-[#242429] bg-[#18181C] text-zinc-400">
+                        {acc.type}
+                      </MonoBadge>
+                    </div>
                   </div>
-                  <div className="min-w-0">
-                    <p className="truncate text-xs font-semibold text-zinc-100">{acc.name}</p>
-                    <MonoBadge className="mt-1 border-[#242429] bg-[#18181C] text-zinc-400">
-                      {acc.type}
-                    </MonoBadge>
-                  </div>
-                </div>
-                <p className="shrink-0 font-mono text-xs font-semibold text-zinc-100 tabular-nums">
-                  {formatRupiah(acc.currentBalance ?? acc.balance ?? "0")}
-                </p>
-              </Card>
-            ))}
+                  <p className="shrink-0 font-mono text-xs font-semibold text-zinc-100 tabular-nums">
+                    {formatRupiah(acc.currentBalance ?? acc.balance ?? "0")}
+                  </p>
+                </Card>
+              );
+            })}
           </div>
         )}
       </div>
@@ -507,6 +597,7 @@ export default function DashboardPage() {
           orgId={activeOrgId}
           accounts={accounts}
           categories={categories}
+          defaultAccountId={selectedAccountId || undefined}
           onCreated={() => void loadDashboard()}
         />
       )}

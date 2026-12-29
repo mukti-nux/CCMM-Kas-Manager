@@ -267,6 +267,7 @@ export interface DashboardData {
     currency: string;
     timezone: string;
   };
+  selectedAccountId?: string | null;
   currency?: string;
   timezone?: string;
   totalBalance: string;

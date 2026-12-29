@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, CalendarDays, Loader2, Plus } from "lucide-react";
+import { ArrowRight, CalendarDays, Loader2, Plus, Trash2 } from "lucide-react";
 import { apiFetch, formatDateId } from "@/components/api-client";
 import { useOrg } from "@/components/org-context";
 import type { EventItem, EventStatus } from "@/components/types";
@@ -63,6 +63,10 @@ export default function EventsPage() {
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
+  const [deleteTarget, setDeleteTarget] = useState<EventItem | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
   const loadEvents = useCallback(async () => {
     if (!activeOrgId) return;
     setLoading(true);
@@ -114,6 +118,24 @@ export default function EventsPage() {
       setFormError(err instanceof Error ? err.message : "Gagal membuat event.");
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleDeleteEvent = async () => {
+    if (!activeOrgId || !deleteTarget) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await apiFetch(`/api/v1/organizations/${activeOrgId}/events/${deleteTarget.id}`, {
+        method: "DELETE",
+      });
+      toast("Event beserta seluruh transaksinya berhasil dihapus.", "success");
+      setDeleteTarget(null);
+      await loadEvents();
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : "Gagal menghapus event.");
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -224,13 +246,29 @@ export default function EventsPage() {
                   </div>
                 </div>
 
-                <Link
-                  href={`/events/${ev.id}`}
-                  className="mt-4 inline-flex items-center justify-between rounded-lg border border-[#242429] bg-[#18181C] px-3 py-2 text-xs font-medium text-zinc-200 transition-colors hover:border-[#FACC15]/50 hover:text-[#FACC15]"
-                >
-                  Detail &amp; Laporan Event
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
+                <div className="mt-4 flex items-center gap-2">
+                  <Link
+                    href={`/events/${ev.id}`}
+                    className="inline-flex flex-1 items-center justify-between rounded-lg border border-[#242429] bg-[#18181C] px-3 py-2 text-xs font-medium text-zinc-200 transition-colors hover:border-[#FACC15]/50 hover:text-[#FACC15]"
+                  >
+                    Detail &amp; Laporan Event
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Link>
+                  {canWriteFinance && (
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      onClick={() => {
+                        setDeleteError(null);
+                        setDeleteTarget(ev);
+                      }}
+                      aria-label={`Hapus event ${ev.name}`}
+                      title="Hapus Event"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  )}
+                </div>
               </Card>
             );
           })}
@@ -327,6 +365,52 @@ export default function EventsPage() {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Delete Event Confirmation Modal */}
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => !deleting && setDeleteTarget(null)}
+        title="Hapus Event"
+        description="Tindakan ini tidak dapat dibatalkan."
+      >
+        {deleteTarget && (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-[#F43F5E]/35 bg-[#F43F5E]/10 p-4 text-xs">
+              <p className="text-sm font-semibold text-zinc-100">{deleteTarget.name}</p>
+              <p className="mt-1 font-mono text-[11px] text-zinc-400">
+                Jumlah transaksi: <strong className="text-zinc-200">{deleteTarget.transactionCount ?? 0}</strong> item
+              </p>
+              <p className="mt-2 text-zinc-300">
+                Semua transaksi di dalam event ini akan ikut dihapus dan saldo rekening akan
+                otomatis dikembalikan.
+              </p>
+            </div>
+            {deleteError && (
+              <div className="rounded-lg border border-[#F43F5E]/40 bg-[#F43F5E]/10 px-3 py-2 text-xs text-[#FB7185]">
+                {deleteError}
+              </div>
+            )}
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="secondary"
+                onClick={() => setDeleteTarget(null)}
+                disabled={deleting}
+              >
+                Batal
+              </Button>
+              <Button
+                variant="danger"
+                onClick={() => void handleDeleteEvent()}
+                disabled={deleting}
+              >
+                {deleting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <Trash2 className="h-3.5 w-3.5" />
+                Hapus Event
+              </Button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

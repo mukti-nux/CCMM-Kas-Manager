@@ -1098,6 +1098,8 @@ export async function createTransactionAttachment(
     bytes: rawBytes,
     mimeType: validated.mimeType,
     filename: validated.safeName,
+    maxBytes: 300 * 1024,
+    maxWidth: 1280,
   });
   const folder = kind === "RECEIPT" ? "receipts" : "items";
   const storageKey = buildOrgStorageKey(ctx.organizationId, folder, processed.filename);
@@ -1270,4 +1272,121 @@ export async function deleteTransactionAttachment(
   }
 
   return { deleted: true, id: deleted.id };
+}
+
+/**
+ * Permanently deletes a transaction along with its attachments and revisions,
+ * unlinks any source draft, writes an audit log, and returns the reverted account balance.
+ * Blocks deletion if another transaction reverses this one (FK safety).
+ */
+export async function deleteTransaction(
+  ctx: TenantContext,
+  transactionId: string,
+  requestId?: string
+) {
+  assertValidUuid(transactionId, "transactionId");
+
+  const result = await prisma.$transaction(async (tx) => {
+    const existing = await tx.cashTransaction.findFirst({
+      where: {
+        id: transactionId,
+        organizationId: ctx.organizationId,
+      },
+      include: {
+        attachments: { select: { id: true, storageKey: true } },
+        reversedBy: { select: { id: true } },
+      },
+    });
+
+    if (!existing) {
+      throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Transaksi tidak ditemukan.");
+    }
+
+    if (existing.reversedBy) {
+      throw new AppError(
+        ERROR_CODES.VALIDATION_ERROR,
+        "Transaksi ini sudah memiliki transaksi reversal. Hapus transaksi reversal terlebih dahulu."
+      );
+    }
+
+    await tx.transactionDraft.updateMany({
+      where: {
+        organizationId: ctx.organizationId,
+        postedTransactionId: existing.id,
+      },
+      data: { postedTransactionId: null },
+    });
+
+    await tx.transactionAttachment.deleteMany({
+      where: {
+        organizationId: ctx.organizationId,
+        transactionId: existing.id,
+      },
+    });
+
+    await tx.transactionRevision.deleteMany({
+      where: {
+        organizationId: ctx.organizationId,
+        transactionId: existing.id,
+      },
+    });
+
+    await tx.cashTransaction.delete({
+      where: { id: existing.id },
+    });
+
+    await writeAuditLog(tx, {
+      organizationId: ctx.organizationId,
+      actorType: "USER",
+      actorUserId: ctx.user.id,
+      action: "TRANSACTION_DELETED",
+      entityType: "CashTransaction",
+      entityId: existing.id,
+      metadata: {
+        accountId: existing.accountId,
+        type: existing.type,
+        amount: formatMoneyString(existing.amount.toString()),
+        description: existing.description,
+        status: existing.status,
+        eventId: existing.eventId,
+        occurredAt: existing.occurredAt.toISOString(),
+      },
+      requestId,
+    });
+
+    const balanceInfo = await getAccountBalance(
+      tx,
+      ctx.organizationId,
+      existing.accountId,
+      { currency: ctx.organization.currency }
+    );
+
+    return {
+      deletedId: existing.id,
+      accountId: existing.accountId,
+      balance: {
+        accountId: balanceInfo.accountId,
+        amount: balanceInfo.amount,
+        currency: balanceInfo.currency,
+      },
+      storageKeys: existing.attachments.map((a) => a.storageKey),
+    };
+  });
+
+  if (result.storageKeys.length > 0) {
+    try {
+      const storage = getStorageAdapter();
+      await Promise.allSettled(
+        result.storageKeys.map((key) => storage.deleteObject(key))
+      );
+    } catch {
+      // Storage cleanup is best-effort if provider is unconfigured
+    }
+  }
+
+  return {
+    deletedId: result.deletedId,
+    accountId: result.accountId,
+    balance: result.balance,
+  };
 }
