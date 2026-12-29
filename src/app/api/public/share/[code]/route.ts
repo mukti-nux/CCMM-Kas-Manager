@@ -14,7 +14,11 @@ export async function GET(request: Request, { params }: Params) {
     });
     const { code } = await params;
     const report = await getPublicShareReport(code);
-    return ok(report);
+    return ok(report, {
+      headers: {
+        "Cache-Control": "public, max-age=30, s-maxage=30, stale-while-revalidate=60",
+      },
+    });
   } catch (error) {
     return fail(error);
   }

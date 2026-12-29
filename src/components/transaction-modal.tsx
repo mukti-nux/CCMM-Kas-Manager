@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownLeft, ArrowUpRight, Loader2 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { apiFetch, generateIdempotencyKey } from "./api-client";
@@ -50,6 +50,7 @@ export function TransactionModal({
   const [idempotencyKey, setIdempotencyKey] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const wasOpenRef = useRef(false);
 
   const activeAccounts = useMemo(
     () => accounts.filter((a) => a.isActive !== false),
@@ -62,9 +63,15 @@ export function TransactionModal({
   );
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
     setType(defaultType);
     setAmount("");
+    setCategoryId("");
     setEventId(defaultEventId);
     setQuantity("");
     setUnit("");
@@ -74,6 +81,13 @@ export function TransactionModal({
     setError(null);
     setAccountId(activeAccounts[0]?.id ?? "");
   }, [open, defaultType, defaultEventId, activeAccounts]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (!accountId && activeAccounts.length > 0) {
+      setAccountId(activeAccounts[0].id);
+    }
+  }, [open, accountId, activeAccounts]);
 
   useEffect(() => {
     if (!open) return;

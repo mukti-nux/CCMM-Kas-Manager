@@ -2,8 +2,14 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { AppError, ERROR_CODES } from "@/lib/errors";
 import {
+  buildStorageKeyEtag,
+  matchesIfNoneMatch,
+  type BinaryAssetResult,
+} from "@/lib/binary-response";
+import {
   buildOrgStorageKey,
   buildUserAvatarStorageKey,
+  extractStorageKeyVersion,
   getStorageAdapter,
   validateUploadFile,
 } from "@/lib/storage";
@@ -49,6 +55,8 @@ export async function getUserProfile(userId: string) {
     throw new AppError(ERROR_CODES.UNAUTHENTICATED, "Akun pengguna tidak ditemukan.");
   }
 
+  const avatarVersion = extractStorageKeyVersion(user.avatarStorageKey);
+
   return {
     id: user.id,
     email: user.email,
@@ -58,7 +66,10 @@ export async function getUserProfile(userId: string) {
     bio: user.bio,
     hasAvatar: Boolean(user.avatarStorageKey),
     avatarFileName: extractFileNameFromStorageKey(user.avatarStorageKey),
-    avatarUrl: user.avatarStorageKey ? "/api/v1/me/avatar" : null,
+    avatarVersion,
+    avatarUrl: user.avatarStorageKey
+      ? `/api/v1/me/avatar${avatarVersion ? `?v=${avatarVersion}` : ""}`
+      : null,
     clerkUserId: user.clerkUserId,
     createdAt: user.createdAt.toISOString(),
     updatedAt: user.updatedAt.toISOString(),
@@ -92,6 +103,8 @@ export async function uploadUserAvatar(
     bytes: rawBytes,
     mimeType: validated.mimeType,
     filename: validated.safeName,
+    maxBytes: 60 * 1024,
+    maxWidth: 256,
   });
   const key = buildUserAvatarStorageKey(userId, processed.filename);
 
@@ -100,6 +113,7 @@ export async function uploadUserAvatar(
     key,
     body: processed.bytes,
     contentType: processed.mimeType,
+    cacheControl: "private, max-age=86400",
   });
 
   await prisma.user.update({
@@ -107,14 +121,20 @@ export async function uploadUserAvatar(
     data: { avatarStorageKey: key },
   });
 
+  const avatarVersion = extractStorageKeyVersion(key);
+
   return {
-    avatarUrl: "/api/v1/me/avatar",
+    avatarUrl: `/api/v1/me/avatar${avatarVersion ? `?v=${avatarVersion}` : ""}`,
+    avatarVersion,
     sizeBytes: processed.sizeBytes,
     mimeType: processed.mimeType,
   };
 }
 
-export async function getUserAvatarObject(userId: string) {
+export async function getUserAvatarObject(
+  userId: string,
+  options?: { ifNoneMatch?: string | null }
+): Promise<BinaryAssetResult> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: { avatarStorageKey: true },
@@ -124,8 +144,20 @@ export async function getUserAvatarObject(userId: string) {
     throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Foto profil belum diunggah.");
   }
 
+  const etag = buildStorageKeyEtag(user.avatarStorageKey);
+  if (matchesIfNoneMatch(options?.ifNoneMatch, etag)) {
+    return { notModified: true, etag };
+  }
+
   const storage = getStorageAdapter();
-  return storage.getObject(user.avatarStorageKey);
+  const obj = await storage.getObjectStream(user.avatarStorageKey);
+  return {
+    notModified: false,
+    stream: obj.stream,
+    contentType: obj.contentType,
+    contentLength: obj.contentLength,
+    etag,
+  };
 }
 
 export async function uploadOrgBrandingAsset(
@@ -137,10 +169,16 @@ export async function uploadOrgBrandingAsset(
   const validated = validateUploadFile(file, "IMAGE");
   const storage = getStorageAdapter();
   const rawBytes = new Uint8Array(await file.arrayBuffer());
+  const bounds =
+    assetKind === "favicon"
+      ? { maxBytes: 20 * 1024, maxWidth: 128 }
+      : { maxBytes: 45 * 1024, maxWidth: 512 };
   const processed = await compressImageUploadIfNeeded({
     bytes: rawBytes,
     mimeType: validated.mimeType,
     filename: validated.safeName,
+    maxBytes: bounds.maxBytes,
+    maxWidth: bounds.maxWidth,
   });
   const key = buildOrgStorageKey(
     ctx.organizationId,
@@ -153,6 +191,7 @@ export async function uploadOrgBrandingAsset(
     key,
     body: processed.bytes,
     contentType: processed.mimeType,
+    cacheControl: "public, max-age=31536000, immutable",
   });
 
   await prisma.$transaction(async (tx) => {
@@ -180,9 +219,12 @@ export async function uploadOrgBrandingAsset(
     });
   });
 
+  const version = extractStorageKeyVersion(key);
+
   return {
     assetKind,
-    url: `/api/public/branding/${assetKind}?org=${encodeURIComponent(ctx.organization.slug)}`,
+    url: `/api/public/branding/${assetKind}?org=${encodeURIComponent(ctx.organization.slug)}${version ? `&v=${version}` : ""}`,
+    version,
     mimeType: processed.mimeType,
     sizeBytes: processed.sizeBytes,
   };
@@ -190,8 +232,9 @@ export async function uploadOrgBrandingAsset(
 
 export async function getPublicOrgBrandingAsset(
   orgSlug: string,
-  assetKind: "logo" | "favicon"
-) {
+  assetKind: "logo" | "favicon",
+  options?: { ifNoneMatch?: string | null }
+): Promise<BinaryAssetResult> {
   const org = await prisma.organization.findUnique({
     where: { slug: orgSlug.trim().toLowerCase() },
     select: {
@@ -214,6 +257,18 @@ export async function getPublicOrgBrandingAsset(
     throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Aset branding belum tersedia.");
   }
 
+  const etag = buildStorageKeyEtag(storageKey);
+  if (matchesIfNoneMatch(options?.ifNoneMatch, etag)) {
+    return { notModified: true, etag };
+  }
+
   const storage = getStorageAdapter();
-  return storage.getObject(storageKey);
+  const obj = await storage.getObjectStream(storageKey);
+  return {
+    notModified: false,
+    stream: obj.stream,
+    contentType: obj.contentType,
+    contentLength: obj.contentLength,
+    etag,
+  };
 }

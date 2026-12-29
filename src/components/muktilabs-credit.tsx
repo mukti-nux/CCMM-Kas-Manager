@@ -24,6 +24,8 @@ export function MuktilabsCredit({
       <img
         src="/logo/muktilabs-trimmed.png"
         alt="Muktilabs"
+        width={954}
+        height={135}
         className="h-5 w-auto object-contain sm:h-6"
       />
     </a>

@@ -82,11 +82,13 @@ export default function OnboardingPage() {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const meData = await apiFetch<MeData>("/api/v1/me");
+      const [meData, reqRes] = await Promise.all([
+        apiFetch<MeData>("/api/v1/me"),
+        apiFetch<{ items: MyJoinRequest[] }>("/api/v1/onboarding/requests").catch(() => ({
+          items: [],
+        })),
+      ]);
       setMe(meData);
-      const reqRes = await apiFetch<{ items: MyJoinRequest[] }>(
-        "/api/v1/onboarding/requests"
-      ).catch(() => ({ items: [] }));
       setRequests(reqRes.items ?? []);
     } catch {
       router.replace("/login");

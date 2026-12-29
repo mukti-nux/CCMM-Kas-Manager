@@ -71,10 +71,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const activeOrgName = activeMembership?.organization.name ?? "CCMM";
   const activeHasLogo = Boolean(activeMembership?.organization.hasLogo);
   const activeHasFavicon = Boolean(activeMembership?.organization.hasFavicon);
+  const activeLogoVersion = activeMembership?.organization.logoVersion ?? null;
+  const activeFaviconVersion =
+    activeMembership?.organization.faviconVersion ?? activeLogoVersion;
 
   useEffect(() => {
     setLogoFailed(false);
-  }, [activeSlug, activeHasLogo]);
+  }, [activeSlug, activeHasLogo, activeLogoVersion]);
 
   useEffect(() => {
     if (!activeSlug || typeof document === "undefined") return;
@@ -87,8 +90,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       link.setAttribute("data-org-favicon", "true");
       document.head.appendChild(link);
     }
-    link.href = `/api/public/branding/favicon?org=${encodeURIComponent(activeSlug)}`;
-  }, [activeSlug, activeOrgName, activeHasFavicon, activeHasLogo]);
+    link.href = `/api/public/branding/favicon?org=${encodeURIComponent(activeSlug)}${activeFaviconVersion ? `&v=${encodeURIComponent(activeFaviconVersion)}` : ""}`;
+  }, [activeSlug, activeOrgName, activeHasFavicon, activeHasLogo, activeFaviconVersion]);
 
   useEffect(() => {
     if (!loading && !error && user && memberships.length === 0) {
@@ -101,7 +104,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   if (loading) {
     return (
       <div className="flex min-h-screen bg-[#09090B]">
-        <aside className="hidden w-64 border-r border-[#242429] bg-[#0D0D10] p-4 lg:block">
+        <aside className="sticky top-0 hidden h-screen w-64 shrink-0 border-r border-[#242429] bg-[#0D0D10] p-4 lg:block">
           <Skeleton className="mb-6 h-10 w-40" />
           <Skeleton className="mb-6 h-11 w-full" />
           <div className="space-y-2">
@@ -110,14 +113,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             ))}
           </div>
         </aside>
-        <main className="flex-1 p-6 lg:p-8">
-          <Skeleton className="mb-4 h-8 w-56" />
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {Array.from({ length: 4 }).map((_, idx) => (
-              <Skeleton key={idx} className="h-28 w-full" />
-            ))}
-          </div>
-        </main>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-[#242429] bg-[#09090B]/90 px-4 backdrop-blur-md lg:px-8">
+            <Skeleton className="h-4 w-40" />
+            <Skeleton className="h-5 w-24" />
+          </header>
+          <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 lg:px-8 lg:py-8">
+            <Skeleton className="mb-4 h-8 w-56" />
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {Array.from({ length: 4 }).map((_, idx) => (
+                <Skeleton key={idx} className="h-28 w-full" />
+              ))}
+            </div>
+          </main>
+        </div>
       </div>
     );
   }
@@ -143,9 +152,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <Link href="/dashboard" onClick={() => setMobileOpen(false)} className="min-w-0">
           {activeSlug && activeHasLogo && !logoFailed ? (
             <div className="flex items-center gap-2.5 select-none">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src={`/api/public/branding/logo?org=${encodeURIComponent(activeSlug)}`}
+                src={`/api/public/branding/logo?org=${encodeURIComponent(activeSlug)}${activeLogoVersion ? `&v=${encodeURIComponent(activeLogoVersion)}` : ""}`}
                 alt={activeOrgName}
+                width={36}
+                height={36}
                 className="h-9 w-9 shrink-0 rounded-lg border border-[#242429] bg-[#141418] object-cover"
                 onError={() => setLogoFailed(true)}
               />
@@ -233,6 +245,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               )}
               <Link
                 href="/onboarding"
+                prefetch={false}
                 onClick={() => setOrgMenuOpen(false)}
                 className="flex w-full items-center gap-2 border-t border-[#242429] px-3 py-2 text-left text-xs font-medium text-[#FACC15] transition-colors hover:bg-[#1E1E24]"
               >
@@ -252,10 +265,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             pathname === item.href ||
             (item.href !== "/dashboard" && pathname.startsWith(`${item.href}/`));
 
+          const isPrimaryNav = item.href === "/dashboard" || item.href === "/transactions";
+
           return (
             <Link
               key={item.href}
               href={item.href}
+              prefetch={isPrimaryNav ? undefined : false}
               onClick={() => setMobileOpen(false)}
               className={cn(
                 "group relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-all",

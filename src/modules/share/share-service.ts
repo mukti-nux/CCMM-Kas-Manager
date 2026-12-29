@@ -4,7 +4,12 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { AppError, ERROR_CODES } from "@/lib/errors";
 import { formatMoneyString } from "@/lib/money";
-import { getStorageAdapter } from "@/lib/storage";
+import {
+  buildStorageKeyEtag,
+  matchesIfNoneMatch,
+  type BinaryAssetResult,
+} from "@/lib/binary-response";
+import { extractStorageKeyVersion, getStorageAdapter } from "@/lib/storage";
 import { writeAuditLog } from "@/modules/audit/audit-service";
 import { assertValidUuid, type TenantContext } from "@/modules/auth/tenant-guard";
 import { calculateEventTotals } from "@/modules/events/event-service";
@@ -404,6 +409,7 @@ export async function getPublicShareReport(rawCode: string) {
   });
 
   const totals = calculateEventTotals(link.event?.budget, transactions);
+  const logoVersion = extractStorageKeyVersion(link.organization.logoStorageKey);
 
   return {
     link: {
@@ -421,7 +427,7 @@ export async function getPublicShareReport(rawCode: string) {
       timezone: link.organization.timezone,
       hasLogo: Boolean(link.organization.logoStorageKey),
       logoUrl: link.organization.logoStorageKey
-        ? `/api/public/branding/logo?org=${encodeURIComponent(link.organization.slug)}`
+        ? `/api/public/branding/logo?org=${encodeURIComponent(link.organization.slug)}${logoVersion ? `&v=${logoVersion}` : ""}`
         : null,
     },
     event: link.event
@@ -472,7 +478,26 @@ export async function exportPublicShareCsv(rawCode: string): Promise<{
   filename: string;
   csv: string;
 }> {
-  const report = await getPublicShareReport(rawCode);
+  const link = await resolveActivePublicShareLink(rawCode);
+  const where = buildScopedTransactionWhere(link);
+
+  const transactions = await prisma.cashTransaction.findMany({
+    where,
+    orderBy: [{ occurredAt: "asc" }, { createdAt: "asc" }],
+    select: {
+      type: true,
+      status: true,
+      amount: true,
+      quantity: true,
+      unit: true,
+      description: true,
+      occurredAt: true,
+      account: { select: { name: true } },
+      category: { select: { name: true } },
+    },
+  });
+
+  const summary = calculateEventTotals(link.event?.budget, transactions);
 
   const headers = [
     "Tanggal",
@@ -486,17 +511,17 @@ export async function exportPublicShareCsv(rawCode: string): Promise<{
   ];
   const lines = [headers.join(",")];
 
-  for (const item of report.items) {
+  for (const t of transactions) {
     lines.push(
       [
-        item.occurredAt,
-        item.type,
-        item.description,
-        item.quantity ?? "",
-        item.unit ?? "",
-        item.amount,
-        item.accountName,
-        item.categoryName ?? "",
+        t.occurredAt.toISOString(),
+        t.type,
+        t.description,
+        t.quantity ? t.quantity.toString() : "",
+        t.unit ?? "",
+        formatMoneyString(t.amount.toString()),
+        t.account.name,
+        t.category?.name ?? "",
       ]
         .map((c) => escapeCsvCell(String(c)))
         .join(",")
@@ -504,22 +529,23 @@ export async function exportPublicShareCsv(rawCode: string): Promise<{
   }
 
   lines.push("");
-  lines.push(`Total Pengeluaran,,,,,${report.summary.totalExpense},,`);
-  if (report.summary.budget !== null) {
-    lines.push(`Anggaran,,,,,${report.summary.budget},,`);
-    lines.push(`Sisa Anggaran,,,,,${report.summary.budgetRemaining ?? "0.00"},,`);
+  lines.push(`Total Pengeluaran,,,,,${summary.totalExpense},,`);
+  if (summary.budget !== null) {
+    lines.push(`Anggaran,,,,,${summary.budget},,`);
+    lines.push(`Sisa Anggaran,,,,,${summary.budgetRemaining ?? "0.00"},,`);
   }
 
   return {
-    filename: `laporan-${report.link.code}.csv`,
+    filename: `laporan-${link.codeDisplay}.csv`,
     csv: lines.join("\n"),
   };
 }
 
 export async function getPublicShareAttachment(
   rawCode: string,
-  attachmentId: string
-) {
+  attachmentId: string,
+  options?: { ifNoneMatch?: string | null }
+): Promise<BinaryAssetResult> {
   assertValidUuid(attachmentId, "attachmentId");
   const link = await resolveActivePublicShareLink(rawCode);
   const scopedTxWhere = buildScopedTransactionWhere(link);
@@ -543,12 +569,20 @@ export async function getPublicShareAttachment(
     throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Lampiran tidak ditemukan.");
   }
 
+  const etag = buildStorageKeyEtag(attachment.storageKey);
+  if (matchesIfNoneMatch(options?.ifNoneMatch, etag)) {
+    return { notModified: true, etag };
+  }
+
   const storage = getStorageAdapter();
-  const file = await storage.getObject(attachment.storageKey);
+  const file = await storage.getObjectStream(attachment.storageKey);
 
   return {
-    body: file.body,
+    notModified: false,
+    stream: file.stream,
     contentType: file.contentType || attachment.mimeType,
+    contentLength: file.contentLength,
+    etag,
     filename: attachment.originalName,
   };
 }

@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { SignIn } from "@clerk/nextjs";
-import { BrandMark } from "@/components/ui";
+import { BrandMark } from "@/components/ui-static";
 
 export default function SignInPage() {
   return (

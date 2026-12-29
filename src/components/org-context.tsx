@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { apiFetch, ApiClientError } from "./api-client";
 import type { MeData, MembershipItem, OrgRole, UserSummary } from "./types";
@@ -57,30 +57,43 @@ export function OrgProvider({ children }: { children: React.ReactNode }) {
   const [activeOrgId, setActiveOrgId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const lastUserJsonRef = useRef<string | null>(null);
+  const lastMembershipsJsonRef = useRef<string | null>(null);
 
   const loadMe = useCallback(async (opts?: { silent?: boolean }) => {
     if (!opts?.silent) {
       setLoading(true);
     }
-    setError(null);
+    setError((prev) => (prev === null ? prev : null));
     try {
       const data = await apiFetch<MeData>("/api/v1/me");
       writeMeCache(data);
-      setUser(data.user);
       const activeMemberships = (data.memberships ?? []).filter((m) => m.status === "ACTIVE");
-      setMemberships(activeMemberships);
+      const nextUserJson = JSON.stringify(data.user);
+      const nextMembershipsJson = JSON.stringify(activeMemberships);
+
+      if (!opts?.silent || nextUserJson !== lastUserJsonRef.current) {
+        lastUserJsonRef.current = nextUserJson;
+        setUser(data.user);
+      }
+      if (!opts?.silent || nextMembershipsJson !== lastMembershipsJsonRef.current) {
+        lastMembershipsJsonRef.current = nextMembershipsJson;
+        setMemberships(activeMemberships);
+      }
 
       const stored =
         typeof window !== "undefined" ? window.localStorage.getItem(ACTIVE_ORG_STORAGE_KEY) : null;
       const validStored = activeMemberships.find((m) => m.organizationId === stored);
       const nextOrgId = validStored?.organizationId ?? activeMemberships[0]?.organizationId ?? null;
-      setActiveOrgId(nextOrgId);
+      setActiveOrgId((prev) => (prev === nextOrgId ? prev : nextOrgId));
       if (nextOrgId && typeof window !== "undefined") {
         window.localStorage.setItem(ACTIVE_ORG_STORAGE_KEY, nextOrgId);
       }
     } catch (err) {
       if (err instanceof ApiClientError && err.status === 401) {
         writeMeCache(null);
+        lastUserJsonRef.current = null;
+        lastMembershipsJsonRef.current = null;
         setUser(null);
         setMemberships([]);
         setActiveOrgId(null);
@@ -91,7 +104,7 @@ export function OrgProvider({ children }: { children: React.ReactNode }) {
         setError(err instanceof Error ? err.message : "Gagal memuat sesi pengguna.");
       }
     } finally {
-      setLoading(false);
+      setLoading((prev) => (prev ? false : prev));
     }
   }, [router]);
 
@@ -100,6 +113,8 @@ export function OrgProvider({ children }: { children: React.ReactNode }) {
     const cached = readMeCache();
     if (cached) {
       const activeMemberships = (cached.memberships ?? []).filter((m) => m.status === "ACTIVE");
+      lastUserJsonRef.current = JSON.stringify(cached.user);
+      lastMembershipsJsonRef.current = JSON.stringify(activeMemberships);
       setUser(cached.user);
       setMemberships(activeMemberships);
       const stored =
@@ -140,6 +155,8 @@ export function OrgProvider({ children }: { children: React.ReactNode }) {
       writeMeCache(null);
       window.localStorage.removeItem(ACTIVE_ORG_STORAGE_KEY);
     }
+    lastUserJsonRef.current = null;
+    lastMembershipsJsonRef.current = null;
     setUser(null);
     setMemberships([]);
     setActiveOrgId(null);

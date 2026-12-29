@@ -16,8 +16,23 @@ export interface ApiErrorResponse {
   };
 }
 
-export function ok<T>(data: T, status = 200): NextResponse<ApiSuccessResponse<T>> {
-  return NextResponse.json({ success: true, data }, { status });
+export interface OkResponseInit {
+  status?: number;
+  headers?: HeadersInit;
+}
+
+export function ok<T>(
+  data: T,
+  statusOrInit: number | OkResponseInit = 200
+): NextResponse<ApiSuccessResponse<T>> {
+  const init: ResponseInit =
+    typeof statusOrInit === "number"
+      ? { status: statusOrInit }
+      : {
+          status: statusOrInit.status ?? 200,
+          ...(statusOrInit.headers ? { headers: statusOrInit.headers } : {}),
+        };
+  return NextResponse.json({ success: true, data }, init);
 }
 
 export function fail(error: unknown): NextResponse<ApiErrorResponse> {

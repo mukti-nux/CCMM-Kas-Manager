@@ -1,5 +1,5 @@
-import { NextResponse } from "next/server";
 import { fail, ok } from "@/lib/api-response";
+import { createBinaryStreamResponse } from "@/lib/binary-response";
 import { PERMISSIONS } from "@/modules/auth/permissions";
 import { getRequestId, requireTenantContext } from "@/modules/auth/tenant-guard";
 import {
@@ -15,15 +15,12 @@ export async function GET(request: Request, { params }: Params) {
   try {
     const { orgId, id, attachmentId } = await params;
     const ctx = await requireTenantContext(request, orgId, PERMISSIONS.TRANSACTIONS_READ);
-    const file = await getTransactionAttachmentObject(ctx, id, attachmentId);
+    const asset = await getTransactionAttachmentObject(ctx, id, attachmentId, {
+      ifNoneMatch: request.headers.get("if-none-match"),
+    });
 
-    return new NextResponse(Buffer.from(file.body), {
-      status: 200,
-      headers: {
-        "Content-Type": file.contentType,
-        "Content-Disposition": `inline; filename="${file.filename}"`,
-        "Cache-Control": "private, max-age=86400, immutable",
-      },
+    return createBinaryStreamResponse(asset, {
+      cacheControl: "private, max-age=86400, immutable",
     });
   } catch (error) {
     return fail(error);

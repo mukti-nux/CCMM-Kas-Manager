@@ -21,7 +21,11 @@ export async function GET(request: Request, { params }: Params) {
     const includeInactive = url.searchParams.get("includeInactive") !== "false";
 
     const data = await listCategories(ctx, { type, includeInactive });
-    return ok(data);
+    return ok(data, {
+      headers: {
+        "Cache-Control": "private, max-age=30, stale-while-revalidate=120",
+      },
+    });
   } catch (error) {
     return fail(error);
   }

@@ -99,8 +99,7 @@ export default function SettingsPage() {
         body: { name: orgName.trim() },
       });
       toast("Nama organisasi berhasil diperbarui.", "success");
-      await loadSettings();
-      await refreshMe();
+      await Promise.all([loadSettings(), refreshMe()]);
     } catch (err) {
       toast(err instanceof Error ? err.message : "Gagal memperbarui nama organisasi.", "error");
     } finally {
@@ -144,8 +143,7 @@ export default function SettingsPage() {
       }
       toast(`${kind === "logo" ? "Logo" : "Favicon"} organisasi diperbarui.`, "success");
       setAssetVersion((v) => v + 1);
-      await loadSettings();
-      await refreshMe();
+      await Promise.all([loadSettings(), refreshMe()]);
     } catch (err) {
       toast(err instanceof Error ? err.message : `Gagal mengunggah ${kind}.`, "error");
     } finally {
@@ -281,7 +279,13 @@ export default function SettingsPage() {
                     {data.organization.hasLogo ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
-                        src={`/api/public/branding/logo?org=${encodeURIComponent(data.organization.slug)}&v=${assetVersion}`}
+                        src={
+                          data.organization.logoUrl
+                            ? assetVersion > 0
+                              ? `${data.organization.logoUrl}-${assetVersion}`
+                              : data.organization.logoUrl
+                            : `/api/public/branding/logo?org=${encodeURIComponent(data.organization.slug)}&v=${assetVersion}`
+                        }
                         alt="Logo organisasi"
                         className="h-full w-full object-cover"
                       />
@@ -320,7 +324,13 @@ export default function SettingsPage() {
                     {data.organization.hasFavicon || data.organization.hasLogo ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
-                        src={`/api/public/branding/favicon?org=${encodeURIComponent(data.organization.slug)}&v=${assetVersion}`}
+                        src={
+                          data.organization.faviconUrl
+                            ? assetVersion > 0
+                              ? `${data.organization.faviconUrl}-${assetVersion}`
+                              : data.organization.faviconUrl
+                            : `/api/public/branding/favicon?org=${encodeURIComponent(data.organization.slug)}&v=${assetVersion}`
+                        }
                         alt="Favicon organisasi"
                         className="h-full w-full object-cover"
                       />

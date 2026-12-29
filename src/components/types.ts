@@ -17,6 +17,8 @@ export interface UserSummary {
   bio?: string | null;
   avatarStorageKey?: string | null;
   avatarFileName?: string | null;
+  avatarVersion?: string | null;
+  avatarUrl?: string | null;
   hasAvatar?: boolean;
 }
 
@@ -30,6 +32,10 @@ export interface OrganizationSummary {
   faviconStorageKey?: string | null;
   logoFileName?: string | null;
   faviconFileName?: string | null;
+  logoVersion?: string | null;
+  faviconVersion?: string | null;
+  logoUrl?: string | null;
+  faviconUrl?: string | null;
   hasLogo?: boolean;
   hasFavicon?: boolean;
   role?: OrgRole;

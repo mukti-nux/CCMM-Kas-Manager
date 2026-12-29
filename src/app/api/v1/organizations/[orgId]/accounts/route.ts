@@ -14,7 +14,11 @@ export async function GET(request: Request, { params }: Params) {
     const url = new URL(request.url);
     const includeInactive = url.searchParams.get("includeInactive") !== "false";
     const data = await listAccounts(ctx, { includeInactive });
-    return ok(data);
+    return ok(data, {
+      headers: {
+        "Cache-Control": "private, max-age=30, stale-while-revalidate=120",
+      },
+    });
   } catch (error) {
     return fail(error);
   }

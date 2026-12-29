@@ -184,6 +184,7 @@ model OrganizationInvitation {
   invitedBy    User         @relation("InvitedByUser", fields: [invitedByUserId], references: [id], onDelete: Restrict)
 
   @@index([organizationId, email])
+  @@index([organizationId, acceptedAt, expiresAt], map: "OrganizationInvitation_org_accepted_expires_idx")
 }
 
 model OrganizationJoinRequest {
@@ -307,6 +308,9 @@ model CashTransaction {
   @@index([organizationId, status, occurredAt(sort: Desc)])
   @@index([organizationId, categoryId])
   @@index([organizationId, eventId])
+  @@index([organizationId, occurredAt(sort: Desc), createdAt(sort: Desc)], map: "CashTransaction_org_occurred_created_idx")
+  @@index([organizationId, status, type, occurredAt(sort: Desc)], map: "CashTransaction_org_status_type_occurred_idx")
+  @@index([organizationId, eventId, status, occurredAt(sort: Desc)], map: "CashTransaction_org_event_status_occurred_idx")
 }
 
 model TransactionAttachment {

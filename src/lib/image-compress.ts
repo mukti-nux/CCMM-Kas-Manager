@@ -26,9 +26,14 @@ export async function compressImageUploadIfNeeded(params: {
   mimeType: string;
   filename: string;
   maxBytes?: number;
+  maxWidth?: number;
+  minWidth?: number;
 }): Promise<CompressedUploadResult> {
   const normalizedMime = params.mimeType.trim().toLowerCase();
   const maxBytes = params.maxBytes ?? TARGET_IMAGE_MAX_BYTES;
+  const maxWidth = params.maxWidth ?? 1600;
+  const minWidth =
+    params.minWidth ?? Math.min(maxWidth, Math.max(64, Math.round(maxWidth * 0.5)));
 
   // PDFs and non-image uploads are kept untouched
   if (!normalizedMime.startsWith("image/")) {
@@ -41,39 +46,65 @@ export async function compressImageUploadIfNeeded(params: {
     };
   }
 
-  // Already compact and under target size? Keep original bytes or gently optimize
+  // Already compact WebP within size and dimension bounds? Skip re-encoding.
   if (params.bytes.byteLength <= maxBytes && normalizedMime === "image/webp") {
-    return {
-      bytes: params.bytes,
-      mimeType: normalizedMime,
-      sizeBytes: params.bytes.byteLength,
-      filename: params.filename,
-      compressed: false,
-    };
+    if (params.maxWidth === undefined) {
+      return {
+        bytes: params.bytes,
+        mimeType: normalizedMime,
+        sizeBytes: params.bytes.byteLength,
+        filename: params.filename,
+        compressed: false,
+      };
+    }
+    const meta = await sharp(params.bytes).metadata();
+    const w = meta.width ?? 0;
+    const h = meta.height ?? 0;
+    if (w > 0 && h > 0 && w <= maxWidth && h <= maxWidth) {
+      return {
+        bytes: params.bytes,
+        mimeType: normalizedMime,
+        sizeBytes: params.bytes.byteLength,
+        filename: params.filename,
+        compressed: false,
+      };
+    }
   }
 
-  const widthSteps = [1600, 1280, 1024, 800];
-  const qualitySteps = [82, 72, 62, 52, 42];
+  const midWidth = Math.max(minWidth, Math.round((maxWidth + minWidth) / 2));
+  const attempts: Array<{ width: number; quality: number }> = [
+    { width: maxWidth, quality: 80 },
+    { width: maxWidth, quality: 62 },
+    { width: midWidth, quality: 55 },
+    { width: minWidth, quality: 42 },
+  ];
+
   let bestBuffer: Buffer | null = null;
 
-  for (const width of widthSteps) {
-    for (const quality of qualitySteps) {
-      const candidate = await sharp(params.bytes)
-        .rotate()
-        .resize({ width, height: width, fit: "inside", withoutEnlargement: true })
-        .webp({ quality, effort: 4 })
-        .toBuffer();
+  for (const attempt of attempts) {
+    const candidate = await sharp(params.bytes)
+      .rotate()
+      .resize({
+        width: attempt.width,
+        height: attempt.width,
+        fit: "inside",
+        withoutEnlargement: true,
+      })
+      .webp({ quality: attempt.quality, effort: 2 })
+      .toBuffer();
 
+    if (!bestBuffer || candidate.byteLength < bestBuffer.byteLength) {
       bestBuffer = candidate;
-      if (candidate.byteLength <= maxBytes) {
-        return {
-          bytes: new Uint8Array(candidate),
-          mimeType: "image/webp",
-          sizeBytes: candidate.byteLength,
-          filename: replaceExtensionToWebp(params.filename),
-          compressed: true,
-        };
-      }
+    }
+
+    if (candidate.byteLength <= maxBytes) {
+      return {
+        bytes: new Uint8Array(candidate),
+        mimeType: "image/webp",
+        sizeBytes: candidate.byteLength,
+        filename: replaceExtensionToWebp(params.filename),
+        compressed: true,
+      };
     }
   }
 

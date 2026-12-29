@@ -111,6 +111,39 @@ export function calculateEventTotals(
   };
 }
 
+function calculateEventTotalsFromAggregates(
+  budget: string | { toString(): string } | null | undefined,
+  totalExpense: ReturnType<typeof toDecimal>,
+  totalIncome: ReturnType<typeof toDecimal>,
+  postedCount: number
+): {
+  totalExpense: string;
+  totalIncome: string;
+  netExpense: string;
+  budget: string | null;
+  budgetRemaining: string | null;
+  postedCount: number;
+} {
+  const netExpense = subMoney(totalExpense, totalIncome);
+  const budgetStr =
+    budget !== null && budget !== undefined
+      ? formatMoneyString(budget.toString())
+      : null;
+  const budgetRemaining =
+    budgetStr !== null
+      ? formatMoneyString(subMoney(budgetStr, totalExpense))
+      : null;
+
+  return {
+    totalExpense: formatMoneyString(totalExpense),
+    totalIncome: formatMoneyString(totalIncome),
+    netExpense: formatMoneyString(netExpense),
+    budget: budgetStr,
+    budgetRemaining,
+    postedCount,
+  };
+}
+
 export async function listEvents(
   ctx: TenantContext,
   options: { status?: EventStatus; search?: string } = {}
@@ -139,14 +172,6 @@ export async function listEvents(
       status: true,
       createdAt: true,
       updatedAt: true,
-      transactions: {
-        where: { status: "POSTED" },
-        select: {
-          type: true,
-          status: true,
-          amount: true,
-        },
-      },
       _count: {
         select: {
           shareLinks: { where: { isActive: true } },
@@ -155,9 +180,57 @@ export async function listEvents(
     },
   });
 
+  const eventIds = events.map((ev) => ev.id);
+
+  const grouped =
+    eventIds.length > 0
+      ? await prisma.cashTransaction.groupBy({
+          by: ["eventId", "type"],
+          where: {
+            organizationId: ctx.organizationId,
+            eventId: { in: eventIds },
+            status: "POSTED",
+          },
+          _sum: { amount: true },
+          _count: { _all: true },
+        })
+      : [];
+
+  const totalsByEvent = new Map<
+    string,
+    {
+      expense: ReturnType<typeof toDecimal>;
+      income: ReturnType<typeof toDecimal>;
+      count: number;
+    }
+  >();
+
+  for (const row of grouped) {
+    if (!row.eventId) continue;
+    const entry = totalsByEvent.get(row.eventId) ?? {
+      expense: toDecimal(0),
+      income: toDecimal(0),
+      count: 0,
+    };
+    const sumValue = row._sum.amount ? row._sum.amount.toString() : "0";
+    if (row.type === "EXPENSE") {
+      entry.expense = addMoney(entry.expense, sumValue);
+    } else if (row.type === "INCOME") {
+      entry.income = addMoney(entry.income, sumValue);
+    }
+    entry.count += row._count._all;
+    totalsByEvent.set(row.eventId, entry);
+  }
+
   return {
     items: events.map((ev) => {
-      const totals = calculateEventTotals(ev.budget, ev.transactions);
+      const agg = totalsByEvent.get(ev.id);
+      const totals = calculateEventTotalsFromAggregates(
+        ev.budget,
+        agg?.expense ?? toDecimal(0),
+        agg?.income ?? toDecimal(0),
+        agg?.count ?? 0
+      );
       return {
         id: ev.id,
         name: ev.name,
@@ -242,80 +315,115 @@ export async function createEvent(
 export async function getEventDetail(ctx: TenantContext, eventId: string) {
   assertValidUuid(eventId, "eventId");
 
-  const ev = await prisma.event.findFirst({
-    where: {
-      id: eventId,
-      organizationId: ctx.organizationId,
-    },
-    select: {
-      id: true,
-      name: true,
-      description: true,
-      startDate: true,
-      endDate: true,
-      budget: true,
-      status: true,
-      createdAt: true,
-      updatedAt: true,
-      transactions: {
-        orderBy: [{ occurredAt: "desc" }, { createdAt: "desc" }],
-        select: {
-          id: true,
-          type: true,
-          status: true,
-          amount: true,
-          quantity: true,
-          unit: true,
-          description: true,
-          occurredAt: true,
-          source: true,
-          account: { select: { id: true, name: true, type: true } },
-          category: { select: { id: true, name: true, type: true } },
-          createdBy: {
-            select: {
-              user: {
-                select: {
-                  id: true,
-                  name: true,
-                  email: true,
-                  avatarStorageKey: true,
-                },
+  const [ev, groupedTotals, transactions] = await Promise.all([
+    prisma.event.findFirst({
+      where: {
+        id: eventId,
+        organizationId: ctx.organizationId,
+      },
+      select: {
+        id: true,
+        name: true,
+        description: true,
+        startDate: true,
+        endDate: true,
+        budget: true,
+        status: true,
+        createdAt: true,
+        updatedAt: true,
+        shareLinks: {
+          orderBy: { createdAt: "desc" },
+          select: {
+            id: true,
+            title: true,
+            codeDisplay: true,
+            isActive: true,
+            expiresAt: true,
+            createdAt: true,
+            revokedAt: true,
+          },
+        },
+      },
+    }),
+    prisma.cashTransaction.groupBy({
+      by: ["type"],
+      where: {
+        organizationId: ctx.organizationId,
+        eventId,
+        status: "POSTED",
+      },
+      _sum: { amount: true },
+      _count: { _all: true },
+    }),
+    prisma.cashTransaction.findMany({
+      where: {
+        organizationId: ctx.organizationId,
+        eventId,
+      },
+      orderBy: [{ occurredAt: "desc" }, { createdAt: "desc" }],
+      select: {
+        id: true,
+        type: true,
+        status: true,
+        amount: true,
+        quantity: true,
+        unit: true,
+        description: true,
+        occurredAt: true,
+        source: true,
+        account: { select: { id: true, name: true, type: true } },
+        category: { select: { id: true, name: true, type: true } },
+        createdBy: {
+          select: {
+            user: {
+              select: {
+                id: true,
+                name: true,
+                email: true,
+                avatarStorageKey: true,
               },
             },
           },
-          attachments: {
-            orderBy: { createdAt: "asc" },
-            select: {
-              id: true,
-              kind: true,
-              originalName: true,
-              mimeType: true,
-              sizeBytes: true,
-              createdAt: true,
-            },
+        },
+        attachments: {
+          orderBy: { createdAt: "asc" },
+          select: {
+            id: true,
+            kind: true,
+            originalName: true,
+            mimeType: true,
+            sizeBytes: true,
+            createdAt: true,
           },
         },
       },
-      shareLinks: {
-        orderBy: { createdAt: "desc" },
-        select: {
-          id: true,
-          title: true,
-          codeDisplay: true,
-          isActive: true,
-          expiresAt: true,
-          createdAt: true,
-          revokedAt: true,
-        },
-      },
-    },
-  });
+    }),
+  ]);
 
   if (!ev) {
     throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Event tidak ditemukan.");
   }
 
-  const totals = calculateEventTotals(ev.budget, ev.transactions);
+  let totalExpense = toDecimal(0);
+  let totalIncome = toDecimal(0);
+  let postedCount = 0;
+
+  for (const row of groupedTotals) {
+    const sumValue = row._sum.amount ? row._sum.amount.toString() : "0";
+    if (row.type === "EXPENSE") {
+      totalExpense = addMoney(totalExpense, sumValue);
+    } else if (row.type === "INCOME") {
+      totalIncome = addMoney(totalIncome, sumValue);
+    }
+    postedCount += row._count._all;
+  }
+
+  const totals = calculateEventTotalsFromAggregates(
+    ev.budget,
+    totalExpense,
+    totalIncome,
+    postedCount
+  );
 
   return {
     id: ev.id,
@@ -326,7 +434,7 @@ export async function getEventDetail(ctx: TenantContext, eventId: string) {
     status: ev.status,
     currency: ctx.organization.currency,
     ...totals,
-    transactions: ev.transactions.map((t) => ({
+    transactions: transactions.map((t) => ({
       id: t.id,
       type: t.type,
       status: t.status,

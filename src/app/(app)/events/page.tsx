@@ -21,7 +21,7 @@ import {
   Textarea,
   useToast,
 } from "@/components/ui";
-import { formatRupiah, toDecimal } from "@/lib/money";
+import { formatRupiah, isPositiveAmount, parseAmountNumber } from "@/lib/format-money";
 
 function EventStatusBadge({ status }: { status: EventStatus }) {
   if (status === "ACTIVE") {
@@ -164,9 +164,11 @@ export default function EventsPage() {
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {events.map((ev) => {
             const spent = ev.totalExpense ?? "0";
-            const hasBudget = ev.budget !== null && ev.budget !== undefined && toDecimal(ev.budget).gt(0);
-            const pct = hasBudget
-              ? Math.min(100, Number(toDecimal(spent).div(toDecimal(ev.budget!)).times(100).toFixed(1)))
+            const hasBudget = ev.budget !== null && ev.budget !== undefined && isPositiveAmount(ev.budget);
+            const budgetNum = hasBudget ? parseAmountNumber(ev.budget!) : 0;
+            const spentNum = parseAmountNumber(spent);
+            const pct = hasBudget && budgetNum > 0
+              ? Math.min(100, Number(((spentNum / budgetNum) * 100).toFixed(1)))
               : 0;
             return (
               <Card

@@ -20,7 +20,7 @@ import {
   StatusBadge,
   useToast,
 } from "@/components/ui";
-import { formatRupiah } from "@/lib/money";
+import { formatRupiah } from "@/lib/format-money";
 
 export default function AccountsPage() {
   const { activeOrgId, canWriteFinance } = useOrg();

@@ -3,6 +3,7 @@ import type { MemberRole, MemberStatus } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { AppError, ERROR_CODES } from "@/lib/errors";
+import { extractStorageKeyVersion } from "@/lib/storage";
 import { writeAuditLog } from "@/modules/audit/audit-service";
 import { getAuthProviderInfo } from "@/modules/auth/auth-adapter";
 import { assertValidUuid, type TenantContext } from "@/modules/auth/tenant-guard";
@@ -495,6 +496,10 @@ export async function getOrganizationSettings(ctx: TenantContext) {
 
   const hasLogo = Boolean(orgBranding?.logoStorageKey);
   const hasFavicon = Boolean(orgBranding?.faviconStorageKey);
+  const logoVersion = extractStorageKeyVersion(orgBranding?.logoStorageKey);
+  const faviconVersion = extractStorageKeyVersion(
+    orgBranding?.faviconStorageKey ?? orgBranding?.logoStorageKey
+  );
   const encodedSlug = encodeURIComponent(ctx.organization.slug);
   const extractFileName = (key?: string | null): string | null => {
     if (!key) return null;
@@ -514,13 +519,17 @@ export async function getOrganizationSettings(ctx: TenantContext) {
       currency: ctx.organization.currency,
       timezone: ctx.organization.timezone,
       hasLogo,
+      logoVersion,
       logoFileName: extractFileName(orgBranding?.logoStorageKey),
-      logoUrl: hasLogo ? `/api/public/branding/logo?org=${encodedSlug}` : null,
+      logoUrl: hasLogo
+        ? `/api/public/branding/logo?org=${encodedSlug}${logoVersion ? `&v=${logoVersion}` : ""}`
+        : null,
       hasFavicon,
+      faviconVersion,
       faviconFileName: extractFileName(orgBranding?.faviconStorageKey),
       faviconUrl:
         hasFavicon || hasLogo
-          ? `/api/public/branding/favicon?org=${encodedSlug}`
+          ? `/api/public/branding/favicon?org=${encodedSlug}${faviconVersion ? `&v=${faviconVersion}` : ""}`
           : null,
     },
     preferences,

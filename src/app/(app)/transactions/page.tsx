@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   Ban,
   ChevronLeft,
@@ -20,9 +21,9 @@ import {
   downloadCsv,
   formatDateId,
   formatShortId,
+  isAbortError,
 } from "@/components/api-client";
 import { useOrg } from "@/components/org-context";
-import { TransactionModal } from "@/components/transaction-modal";
 import type {
   AttachmentKind,
   CashAccountItem,
@@ -51,7 +52,12 @@ import {
   TypeBadge,
   useToast,
 } from "@/components/ui";
-import { formatRupiah } from "@/lib/money";
+import { formatRupiah } from "@/lib/format-money";
+
+const TransactionModal = dynamic(
+  () => import("@/components/transaction-modal").then((m) => m.TransactionModal),
+  { ssr: false }
+);
 
 export default function TransactionsPage() {
   const { activeOrgId, canWriteFinance } = useOrg();
@@ -66,6 +72,7 @@ export default function TransactionsPage() {
   const [total, setTotal] = useState(0);
 
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [accountId, setAccountId] = useState("");
   const [categoryId, setCategoryId] = useState("");
   const [type, setType] = useState("");
@@ -96,15 +103,26 @@ export default function TransactionsPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [uploadingAttKind, setUploadingAttKind] = useState<AttachmentKind | null>(null);
   const [attStorageNotice, setAttStorageNotice] = useState<string | null>(null);
+  const listAbortRef = useRef<AbortController | null>(null);
+  const detailAbortRef = useRef<AbortController | null>(null);
+  const latestDetailIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(search);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [search]);
 
   const buildQueryString = useCallback(
-    (includePage = true) => {
+    (includePage = true, searchOverride?: string) => {
       const params = new URLSearchParams();
       if (includePage) {
         params.set("page", String(page));
         params.set("limit", "20");
       }
-      if (search.trim()) params.set("search", search.trim());
+      const term = (searchOverride ?? debouncedSearch).trim();
+      if (term) params.set("search", term);
       if (accountId) params.set("accountId", accountId);
       if (categoryId) params.set("categoryId", categoryId);
       if (type) params.set("type", type);
@@ -113,7 +131,7 @@ export default function TransactionsPage() {
       if (to) params.set("to", to);
       return params.toString();
     },
-    [page, search, accountId, categoryId, type, status, from, to]
+    [page, debouncedSearch, accountId, categoryId, type, status, from, to]
   );
 
   const loadMetadata = useCallback(async () => {
@@ -138,48 +156,85 @@ export default function TransactionsPage() {
     }
   }, [activeOrgId]);
 
-  const loadTransactions = useCallback(async () => {
-    if (!activeOrgId) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const qs = buildQueryString(true);
-      const data = await apiFetch<TransactionListData>(
-        `/api/v1/organizations/${activeOrgId}/transactions?${qs}`
-      );
-      setItems(data.items ?? []);
-      const meta = data.pagination;
-      setTotal(meta?.total ?? data.total ?? data.items?.length ?? 0);
-      setTotalPages(meta?.totalPages ?? data.totalPages ?? 1);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal memuat daftar transaksi.");
-    } finally {
-      setLoading(false);
-    }
-  }, [activeOrgId, buildQueryString]);
+  const loadTransactions = useCallback(
+    async (externalSignal?: AbortSignal) => {
+      if (!activeOrgId) return;
+      let controller: AbortController | null = null;
+      let signal = externalSignal;
+      if (!signal) {
+        listAbortRef.current?.abort();
+        controller = new AbortController();
+        listAbortRef.current = controller;
+        signal = controller.signal;
+      }
+
+      setLoading(true);
+      setError(null);
+      try {
+        const qs = buildQueryString(true);
+        const data = await apiFetch<TransactionListData>(
+          `/api/v1/organizations/${activeOrgId}/transactions?${qs}`,
+          { signal }
+        );
+        if (signal.aborted) return;
+        setItems(data.items ?? []);
+        const meta = data.pagination;
+        setTotal(meta?.total ?? data.total ?? data.items?.length ?? 0);
+        setTotalPages(meta?.totalPages ?? data.totalPages ?? 1);
+      } catch (err) {
+        if (isAbortError(err) || signal.aborted) return;
+        setError(err instanceof Error ? err.message : "Gagal memuat daftar transaksi.");
+      } finally {
+        if (!signal.aborted) {
+          setLoading(false);
+        }
+      }
+    },
+    [activeOrgId, buildQueryString]
+  );
 
   useEffect(() => {
     void loadMetadata();
   }, [loadMetadata]);
 
   useEffect(() => {
-    void loadTransactions();
+    const controller = new AbortController();
+    listAbortRef.current?.abort();
+    listAbortRef.current = controller;
+    void loadTransactions(controller.signal);
+    return () => controller.abort();
   }, [loadTransactions]);
+
+  useEffect(() => {
+    return () => {
+      detailAbortRef.current?.abort();
+    };
+  }, []);
 
   const openDetail = async (tx: CashTransactionItem) => {
     if (!activeOrgId) return;
+    detailAbortRef.current?.abort();
+    const controller = new AbortController();
+    detailAbortRef.current = controller;
+    latestDetailIdRef.current = tx.id;
+
     setSelectedTx(tx);
     setDetailLoading(true);
     try {
       const detail = await apiFetch<CashTransactionItem | { transaction: CashTransactionItem }>(
-        `/api/v1/organizations/${activeOrgId}/transactions/${tx.id}`
+        `/api/v1/organizations/${activeOrgId}/transactions/${tx.id}`,
+        { signal: controller.signal }
       );
+      if (controller.signal.aborted || latestDetailIdRef.current !== tx.id) return;
       const resolved = "transaction" in detail ? detail.transaction : detail;
       setSelectedTx(resolved);
-    } catch {
+    } catch (err) {
+      if (isAbortError(err) || controller.signal.aborted) return;
       // keep summary row visible
     } finally {
-      setDetailLoading(false);
+      if (!controller.signal.aborted && latestDetailIdRef.current === tx.id) {
+        setDetailLoading(false);
+      }
     }
   };
 
@@ -187,7 +242,7 @@ export default function TransactionsPage() {
     if (!activeOrgId) return;
     setExporting(true);
     try {
-      const qs = buildQueryString(false);
+      const qs = buildQueryString(false, search);
       await downloadCsv(
         `/api/v1/organizations/${activeOrgId}/transactions/export?${qs}`,
         `transaksi-${new Date().toISOString().slice(0, 10)}.csv`
@@ -217,8 +272,7 @@ export default function TransactionsPage() {
       toast("Metadata transaksi diperbarui.", "success");
       setEditOpen(false);
       setEditReason("");
-      await loadTransactions();
-      await openDetail(selectedTx);
+      await Promise.all([loadTransactions(), openDetail(selectedTx)]);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Gagal memperbarui metadata.");
     } finally {
@@ -243,8 +297,7 @@ export default function TransactionsPage() {
       toast("Transaksi berhasil di-VOID.", "success");
       setVoidOpen(false);
       setVoidReason("");
-      await loadTransactions();
-      await openDetail(selectedTx);
+      await Promise.all([loadTransactions(), openDetail(selectedTx)]);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Gagal melakukan void transaksi.");
     } finally {
@@ -269,8 +322,7 @@ export default function TransactionsPage() {
       toast("Transaksi reversal berhasil diposting.", "success");
       setReverseOpen(false);
       setReverseReason("");
-      await loadTransactions();
-      await openDetail(selectedTx);
+      await Promise.all([loadTransactions(), openDetail(selectedTx)]);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Gagal melakukan reversal transaksi.");
     } finally {
@@ -470,6 +522,7 @@ export default function TransactionsPage() {
               size="sm"
               onClick={() => {
                 setSearch("");
+                setDebouncedSearch("");
                 setAccountId("");
                 setCategoryId("");
                 setType("");
@@ -617,7 +670,11 @@ export default function TransactionsPage() {
       {/* Transaction Detail Drawer */}
       <Drawer
         open={Boolean(selectedTx)}
-        onClose={() => setSelectedTx(null)}
+        onClose={() => {
+          detailAbortRef.current?.abort();
+          latestDetailIdRef.current = null;
+          setSelectedTx(null);
+        }}
         title={selectedTx?.description ?? "Detail Transaksi"}
         subtitle={selectedTx ? `ID: ${selectedTx.id}` : undefined}
       >
@@ -755,9 +812,13 @@ export default function TransactionsPage() {
                               <span className="font-mono text-[9px]">PDF</span>
                             </div>
                           ) : (
+                            // eslint-disable-next-line @next/next/no-img-element
                             <img
                               src={url}
                               alt={att.originalName}
+                              width={240}
+                              height={96}
+                              loading="lazy"
                               className="h-full w-full object-cover"
                             />
                           )}
@@ -888,7 +949,7 @@ export default function TransactionsPage() {
       </Drawer>
 
       {/* Create Transaction Modal */}
-      {activeOrgId && (
+      {activeOrgId && createOpen && (
         <TransactionModal
           open={createOpen}
           onClose={() => setCreateOpen(false)}

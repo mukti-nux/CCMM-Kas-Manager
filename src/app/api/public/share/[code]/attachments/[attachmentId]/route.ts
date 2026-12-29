@@ -1,5 +1,5 @@
-import { NextResponse } from "next/server";
 import { fail } from "@/lib/api-response";
+import { createBinaryStreamResponse } from "@/lib/binary-response";
 import { assertRateLimit } from "@/lib/rate-limit";
 import { getPublicShareAttachment } from "@/modules/share/share-service";
 
@@ -14,15 +14,12 @@ export async function GET(request: Request, { params }: Params) {
       windowMs: 60 * 1000,
     });
     const { code, attachmentId } = await params;
-    const file = await getPublicShareAttachment(code, attachmentId);
+    const asset = await getPublicShareAttachment(code, attachmentId, {
+      ifNoneMatch: request.headers.get("if-none-match"),
+    });
 
-    return new NextResponse(Buffer.from(file.body), {
-      status: 200,
-      headers: {
-        "Content-Type": file.contentType,
-        "Content-Disposition": `inline; filename="${file.filename}"`,
-        "Cache-Control": "public, max-age=86400, immutable",
-      },
+    return createBinaryStreamResponse(asset, {
+      cacheControl: "public, max-age=86400, immutable",
     });
   } catch (error) {
     return fail(error);

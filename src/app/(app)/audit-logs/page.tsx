@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ScrollText, Search } from "lucide-react";
-import { apiFetch, formatDateId, formatShortId } from "@/components/api-client";
+import { apiFetch, formatDateId, formatShortId, isAbortError } from "@/components/api-client";
 import { useOrg } from "@/components/org-context";
 import type { AuditLogItem, AuditLogListData } from "@/components/types";
 import {
@@ -24,38 +24,67 @@ export default function AuditLogsPage() {
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-
-  const loadLogs = useCallback(async () => {
-    if (!activeOrgId) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const qs = new URLSearchParams({
-        page: String(page),
-        limit: "25",
-      });
-      if (search.trim()) qs.set("search", search.trim());
-
-      const data = await apiFetch<AuditLogListData>(
-        `/api/v1/organizations/${activeOrgId}/audit-logs?${qs.toString()}`
-      );
-      setItems(data.items ?? []);
-      const meta = data.pagination;
-      setTotal(meta?.total ?? data.total ?? data.items?.length ?? 0);
-      setTotalPages(meta?.totalPages ?? data.totalPages ?? 1);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal memuat audit log.");
-    } finally {
-      setLoading(false);
-    }
-  }, [activeOrgId, page, search]);
+  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    void loadLogs();
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(search);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  const loadLogs = useCallback(
+    async (externalSignal?: AbortSignal) => {
+      if (!activeOrgId) return;
+      let signal = externalSignal;
+      if (!signal) {
+        abortRef.current?.abort();
+        const controller = new AbortController();
+        abortRef.current = controller;
+        signal = controller.signal;
+      }
+
+      setLoading(true);
+      setError(null);
+      try {
+        const qs = new URLSearchParams({
+          page: String(page),
+          limit: "25",
+        });
+        if (debouncedSearch.trim()) qs.set("search", debouncedSearch.trim());
+
+        const data = await apiFetch<AuditLogListData>(
+          `/api/v1/organizations/${activeOrgId}/audit-logs?${qs.toString()}`,
+          { signal }
+        );
+        if (signal.aborted) return;
+        setItems(data.items ?? []);
+        const meta = data.pagination;
+        setTotal(meta?.total ?? data.total ?? data.items?.length ?? 0);
+        setTotalPages(meta?.totalPages ?? data.totalPages ?? 1);
+      } catch (err) {
+        if (isAbortError(err) || signal.aborted) return;
+        setError(err instanceof Error ? err.message : "Gagal memuat audit log.");
+      } finally {
+        if (!signal.aborted) {
+          setLoading(false);
+        }
+      }
+    },
+    [activeOrgId, page, debouncedSearch]
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    abortRef.current?.abort();
+    abortRef.current = controller;
+    void loadLogs(controller.signal);
+    return () => controller.abort();
   }, [loadLogs]);
 
   if (!canManageAdmin) {

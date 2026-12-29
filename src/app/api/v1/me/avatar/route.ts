@@ -1,5 +1,5 @@
-import { NextResponse } from "next/server";
 import { fail, ok } from "@/lib/api-response";
+import { createBinaryStreamResponse } from "@/lib/binary-response";
 import { AppError, ERROR_CODES } from "@/lib/errors";
 import { requireAuthenticatedUser } from "@/modules/auth/auth-adapter";
 import {
@@ -10,14 +10,16 @@ import {
 export async function GET(request: Request) {
   try {
     const user = await requireAuthenticatedUser(request);
-    const obj = await getUserAvatarObject(user.id);
-    return new NextResponse(Buffer.from(obj.body), {
-      status: 200,
-      headers: {
-        "Content-Type": obj.contentType,
-        "Cache-Control": "private, max-age=300",
-      },
+    const url = new URL(request.url);
+    const hasVersion = Boolean(url.searchParams.get("v"));
+    const cacheControl = hasVersion
+      ? "private, max-age=86400"
+      : "private, max-age=300";
+
+    const asset = await getUserAvatarObject(user.id, {
+      ifNoneMatch: request.headers.get("if-none-match"),
     });
+    return createBinaryStreamResponse(asset, { cacheControl });
   } catch (error) {
     return fail(error);
   }

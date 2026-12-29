@@ -10,6 +10,11 @@ import { prisma } from "@/lib/db";
 import { AppError, ERROR_CODES } from "@/lib/errors";
 import { formatMoneyString, isPositiveMoney, toDecimal } from "@/lib/money";
 import {
+  buildStorageKeyEtag,
+  matchesIfNoneMatch,
+  type BinaryAssetResult,
+} from "@/lib/binary-response";
+import {
   buildOrgStorageKey,
   getStorageAdapter,
   validateUploadFile,
@@ -470,14 +475,34 @@ export async function createTransaction(
         }
       }
 
-      // Verify account belongs to this tenant & is active
-      const account = await tx.cashAccount.findFirst({
-        where: {
-          id: input.accountId,
-          organizationId: ctx.organizationId,
-        },
-        select: { id: true, name: true, isActive: true },
-      });
+      // Verify account, category (if provided), and event (if provided) in parallel
+      const [account, category, event] = await Promise.all([
+        tx.cashAccount.findFirst({
+          where: {
+            id: input.accountId,
+            organizationId: ctx.organizationId,
+          },
+          select: { id: true, name: true, isActive: true },
+        }),
+        input.categoryId
+          ? tx.category.findFirst({
+              where: {
+                id: input.categoryId,
+                organizationId: ctx.organizationId,
+              },
+              select: { id: true, name: true, type: true, isActive: true },
+            })
+          : Promise.resolve(null),
+        input.eventId
+          ? tx.event.findFirst({
+              where: {
+                id: input.eventId,
+                organizationId: ctx.organizationId,
+              },
+              select: { id: true },
+            })
+          : Promise.resolve(null),
+      ]);
 
       if (!account) {
         throw new AppError(
@@ -492,16 +517,7 @@ export async function createTransaction(
         );
       }
 
-      // Verify category belongs to this tenant, is active, and matches type
       if (input.categoryId) {
-        const category = await tx.category.findFirst({
-          where: {
-            id: input.categoryId,
-            organizationId: ctx.organizationId,
-          },
-          select: { id: true, name: true, type: true, isActive: true },
-        });
-
         if (!category) {
           throw new AppError(
             ERROR_CODES.RESOURCE_NOT_FOUND,
@@ -522,21 +538,11 @@ export async function createTransaction(
         }
       }
 
-      // Verify event belongs to this tenant if provided
-      if (input.eventId) {
-        const event = await tx.event.findFirst({
-          where: {
-            id: input.eventId,
-            organizationId: ctx.organizationId,
-          },
-          select: { id: true },
-        });
-        if (!event) {
-          throw new AppError(
-            ERROR_CODES.RESOURCE_NOT_FOUND,
-            "Event tidak ditemukan pada organisasi ini."
-          );
-        }
+      if (input.eventId && !event) {
+        throw new AppError(
+          ERROR_CODES.RESOURCE_NOT_FOUND,
+          "Event tidak ditemukan pada organisasi ini."
+        );
       }
 
       const created = await tx.cashTransaction.create({
@@ -694,13 +700,33 @@ export async function updateTransactionMetadata(
   }
 
   return prisma.$transaction(async (tx) => {
-    const existing = await tx.cashTransaction.findFirst({
-      where: {
-        id: transactionId,
-        organizationId: ctx.organizationId,
-      },
-      select: TRANSACTION_LIST_SELECT,
-    });
+    const [existing, category, event] = await Promise.all([
+      tx.cashTransaction.findFirst({
+        where: {
+          id: transactionId,
+          organizationId: ctx.organizationId,
+        },
+        select: TRANSACTION_LIST_SELECT,
+      }),
+      input.categoryId
+        ? tx.category.findFirst({
+            where: {
+              id: input.categoryId,
+              organizationId: ctx.organizationId,
+            },
+            select: { id: true, type: true, isActive: true },
+          })
+        : Promise.resolve(null),
+      input.eventId
+        ? tx.event.findFirst({
+            where: {
+              id: input.eventId,
+              organizationId: ctx.organizationId,
+            },
+            select: { id: true },
+          })
+        : Promise.resolve(null),
+    ]);
 
     if (!existing) {
       throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Transaksi tidak ditemukan.");
@@ -714,14 +740,6 @@ export async function updateTransactionMetadata(
     }
 
     if (input.categoryId) {
-      const category = await tx.category.findFirst({
-        where: {
-          id: input.categoryId,
-          organizationId: ctx.organizationId,
-        },
-        select: { id: true, type: true, isActive: true },
-      });
-
       if (!category) {
         throw new AppError(
           ERROR_CODES.RESOURCE_NOT_FOUND,
@@ -736,20 +754,11 @@ export async function updateTransactionMetadata(
       }
     }
 
-    if (input.eventId) {
-      const event = await tx.event.findFirst({
-        where: {
-          id: input.eventId,
-          organizationId: ctx.organizationId,
-        },
-        select: { id: true },
-      });
-      if (!event) {
-        throw new AppError(
-          ERROR_CODES.RESOURCE_NOT_FOUND,
-          "Event tidak ditemukan pada organisasi ini."
-        );
-      }
+    if (input.eventId && !event) {
+      throw new AppError(
+        ERROR_CODES.RESOURCE_NOT_FOUND,
+        "Event tidak ditemukan pada organisasi ini."
+      );
     }
 
     const updated = await tx.cashTransaction.update({
@@ -1098,6 +1107,7 @@ export async function createTransactionAttachment(
     key: storageKey,
     body: processed.bytes,
     contentType: processed.mimeType,
+    cacheControl: "private, max-age=86400, immutable",
   });
 
   const attachment = await prisma.$transaction(async (tx) => {
@@ -1156,8 +1166,9 @@ export async function createTransactionAttachment(
 export async function getTransactionAttachmentObject(
   ctx: TenantContext,
   transactionId: string,
-  attachmentId: string
-) {
+  attachmentId: string,
+  options?: { ifNoneMatch?: string | null }
+): Promise<BinaryAssetResult> {
   assertValidUuid(transactionId, "transactionId");
   assertValidUuid(attachmentId, "attachmentId");
 
@@ -1179,12 +1190,20 @@ export async function getTransactionAttachmentObject(
     throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Lampiran tidak ditemukan.");
   }
 
+  const etag = buildStorageKeyEtag(attachment.storageKey);
+  if (matchesIfNoneMatch(options?.ifNoneMatch, etag)) {
+    return { notModified: true, etag };
+  }
+
   const storage = getStorageAdapter();
-  const obj = await storage.getObject(attachment.storageKey);
+  const obj = await storage.getObjectStream(attachment.storageKey);
 
   return {
-    body: obj.body,
+    notModified: false,
+    stream: obj.stream,
     contentType: obj.contentType || attachment.mimeType,
+    contentLength: obj.contentLength,
+    etag,
     filename: attachment.originalName,
   };
 }

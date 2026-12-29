@@ -1,9 +1,10 @@
-import type { Prisma, TransactionStatus, TransactionType } from "@prisma/client";
+import { Prisma, type TransactionStatus, type TransactionType } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { addMoney, formatMoneyString, subMoney, toDecimal } from "@/lib/money";
 import type { TenantContext } from "@/modules/auth/tenant-guard";
 import {
   calculateBalanceFromTotals,
+  type CashAccountBalanceInput,
   getOrganizationBalances,
 } from "@/modules/balance/balance-service";
 import { serializeTransaction } from "@/modules/transactions/transaction-service";
@@ -15,17 +16,28 @@ const TIMEZONE_OFFSET_MAP: Record<string, string> = {
   UTC: "+00:00",
 };
 
+const dateFormatterCache = new Map<string, Intl.DateTimeFormat>();
+
+function getDateFormatter(timezone: string): Intl.DateTimeFormat {
+  let formatter = dateFormatterCache.get(timezone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-CA", {
+      timeZone: timezone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
+    dateFormatterCache.set(timezone, formatter);
+  }
+  return formatter;
+}
+
 function getTimezoneOffset(timezone: string): string {
   return TIMEZONE_OFFSET_MAP[timezone] ?? "+07:00";
 }
 
 function getLocalDateParts(date: Date, timezone: string) {
-  const formatter = new Intl.DateTimeFormat("en-CA", {
-    timeZone: timezone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  });
+  const formatter = getDateFormatter(timezone);
   const parts = formatter.formatToParts(date);
   const year = parts.find((p) => p.type === "year")?.value ?? "2026";
   const month = parts.find((p) => p.type === "month")?.value ?? "01";
@@ -72,23 +84,16 @@ export interface ReportFilterQuery {
   type?: TransactionType | null;
 }
 
-export async function getPeriodSummary(ctx: TenantContext, query: ReportFilterQuery = {}) {
+export async function getPeriodSummary(
+  ctx: TenantContext,
+  query: ReportFilterQuery = {},
+  options: { accounts?: readonly CashAccountBalanceInput[] } = {}
+) {
   const { fromDate, toDate, startUtc, endUtc } = parsePeriodBounds(
     query.from,
     query.to,
     ctx.organization.timezone
   );
-
-  // Opening balance as of just before startUtc
-  const balancesBefore = await getOrganizationBalances(ctx.organizationId, {
-    before: startUtc,
-    includeInactive: true,
-  });
-
-  const openingBalance = query.accountId
-    ? balancesBefore.accounts.find((a) => a.id === query.accountId)?.currentBalance ??
-      "0.00"
-    : balancesBefore.totalBalance;
 
   const where: Prisma.CashTransactionWhereInput = {
     organizationId: ctx.organizationId,
@@ -102,11 +107,24 @@ export async function getPeriodSummary(ctx: TenantContext, query: ReportFilterQu
     ...(query.type ? { type: query.type } : {}),
   };
 
-  const grouped = await prisma.cashTransaction.groupBy({
-    by: ["type"],
-    where,
-    _sum: { amount: true },
-  });
+  // Run opening balance (as of just before startUtc) and period aggregation in parallel
+  const [balancesBefore, grouped] = await Promise.all([
+    getOrganizationBalances(ctx.organizationId, {
+      before: startUtc,
+      includeInactive: true,
+      accounts: options.accounts,
+    }),
+    prisma.cashTransaction.groupBy({
+      by: ["type"],
+      where,
+      _sum: { amount: true },
+    }),
+  ]);
+
+  const openingBalance = query.accountId
+    ? balancesBefore.accounts.find((a) => a.id === query.accountId)?.currentBalance ??
+      "0.00"
+    : balancesBefore.totalBalance;
 
   let totalIncome = toDecimal(0);
   let totalExpense = toDecimal(0);
@@ -153,46 +171,52 @@ export async function getCashflowSeries(
   );
 
   const granularity = query.granularity ?? "day";
+  const tz = ctx.organization.timezone || "Asia/Jakarta";
+  const truncUnit = granularity === "month" ? "month" : "day";
+  const dateFormat = granularity === "month" ? "YYYY-MM" : "YYYY-MM-DD";
 
-  const transactions = await prisma.cashTransaction.findMany({
-    where: {
-      organizationId: ctx.organizationId,
-      status: "POSTED",
-      occurredAt: {
-        gte: startUtc,
-        lte: endUtc,
-      },
-      ...(query.accountId ? { accountId: query.accountId } : {}),
-      ...(query.categoryId ? { categoryId: query.categoryId } : {}),
-    },
-    orderBy: { occurredAt: "asc" },
-    select: {
-      type: true,
-      amount: true,
-      occurredAt: true,
-    },
-  });
+  const accountFilter = query.accountId
+    ? Prisma.sql`AND "accountId" = ${query.accountId}::uuid`
+    : Prisma.empty;
+  const categoryFilter = query.categoryId
+    ? Prisma.sql`AND "categoryId" = ${query.categoryId}::uuid`
+    : Prisma.empty;
+
+  const rows = await prisma.$queryRaw<
+    Array<{ bucket: string; type: TransactionType; total: string | null }>
+  >(Prisma.sql`
+    SELECT
+      TO_CHAR(DATE_TRUNC(${truncUnit}, ("occurredAt" AT TIME ZONE 'UTC') AT TIME ZONE ${tz}), ${dateFormat}) AS bucket,
+      "type",
+      SUM("amount")::text AS total
+    FROM "CashTransaction"
+    WHERE "organizationId" = ${ctx.organizationId}::uuid
+      AND "status" = 'POSTED'::"TransactionStatus"
+      AND "occurredAt" >= ${startUtc}
+      AND "occurredAt" <= ${endUtc}
+      ${accountFilter}
+      ${categoryFilter}
+    GROUP BY bucket, "type"
+    ORDER BY bucket ASC
+  `);
 
   const bucketMap = new Map<
     string,
     { key: string; income: ReturnType<typeof toDecimal>; expense: ReturnType<typeof toDecimal> }
   >();
 
-  for (const tx of transactions) {
-    const parts = getLocalDateParts(tx.occurredAt, ctx.organization.timezone);
-    const key =
-      granularity === "month" ? `${parts.year}-${parts.month}` : parts.dateStr;
-
+  for (const row of rows) {
+    const key = row.bucket;
     const current = bucketMap.get(key) ?? {
       key,
       income: toDecimal(0),
       expense: toDecimal(0),
     };
-
-    if (tx.type === "INCOME") {
-      current.income = addMoney(current.income, tx.amount.toString());
+    const val = row.total ?? "0";
+    if (row.type === "INCOME") {
+      current.income = addMoney(current.income, val);
     } else {
-      current.expense = addMoney(current.expense, tx.amount.toString());
+      current.expense = addMoney(current.expense, val);
     }
     bucketMap.set(key, current);
   }
@@ -227,7 +251,8 @@ export async function getCategoryBreakdown(
 
   const filterType: TransactionType = query.type ?? "EXPENSE";
 
-  const transactions = await prisma.cashTransaction.findMany({
+  const grouped = await prisma.cashTransaction.groupBy({
+    by: ["categoryId"],
     where: {
       organizationId: ctx.organizationId,
       status: "POSTED",
@@ -238,36 +263,44 @@ export async function getCategoryBreakdown(
       },
       ...(query.accountId ? { accountId: query.accountId } : {}),
     },
-    select: {
-      amount: true,
-      category: {
-        select: { id: true, name: true },
-      },
-    },
+    _sum: { amount: true },
+    _count: { _all: true },
   });
 
-  const map = new Map<
-    string,
-    { categoryId: string | null; name: string; total: ReturnType<typeof toDecimal>; count: number }
-  >();
+  const categoryIds = grouped
+    .map((row) => row.categoryId)
+    .filter((id): id is string => id !== null);
+
+  const categories =
+    categoryIds.length > 0
+      ? await prisma.category.findMany({
+          where: {
+            organizationId: ctx.organizationId,
+            id: { in: categoryIds },
+          },
+          select: { id: true, name: true },
+        })
+      : [];
+
+  const categoryNameMap = new Map(categories.map((c) => [c.id, c.name]));
+
   let grandTotal = toDecimal(0);
-
-  for (const tx of transactions) {
-    const key = tx.category?.id ?? "__uncategorized__";
-    const name = tx.category?.name ?? "Tanpa Kategori";
-    const entry = map.get(key) ?? {
-      categoryId: tx.category?.id ?? null,
+  const entries = grouped.map((row) => {
+    const total = toDecimal(row._sum.amount ? row._sum.amount.toString() : "0");
+    grandTotal = addMoney(grandTotal, total);
+    const name =
+      row.categoryId !== null
+        ? (categoryNameMap.get(row.categoryId) ?? "Tanpa Kategori")
+        : "Tanpa Kategori";
+    return {
+      categoryId: row.categoryId,
       name,
-      total: toDecimal(0),
-      count: 0,
+      total,
+      count: row._count._all,
     };
-    entry.total = addMoney(entry.total, tx.amount.toString());
-    entry.count += 1;
-    grandTotal = addMoney(grandTotal, tx.amount.toString());
-    map.set(key, entry);
-  }
+  });
 
-  const items = Array.from(map.values())
+  const items = entries
     .sort((a, b) => b.total.comparedTo(a.total))
     .map((item) => ({
       categoryId: item.categoryId,
@@ -300,62 +333,81 @@ export async function getDashboardSummary(
   ctx: TenantContext,
   query: ReportFilterQuery = {}
 ) {
-  const [balances, summary, cashflow, expenseByCategory, recentRows] =
-    await Promise.all([
-      getOrganizationBalances(ctx.organizationId, { includeInactive: false }),
-      getPeriodSummary(ctx, query),
-      getCashflowSeries(ctx, { ...query, granularity: "day" }),
-      getCategoryBreakdown(ctx, { ...query, type: "EXPENSE" }),
-      prisma.cashTransaction.findMany({
-        where: { organizationId: ctx.organizationId },
-        orderBy: [{ occurredAt: "desc" }, { createdAt: "desc" }],
-        take: 8,
-        select: {
-          id: true,
-          organizationId: true,
-          accountId: true,
-          categoryId: true,
-          eventId: true,
-          type: true,
-          amount: true,
-          quantity: true,
-          unit: true,
-          description: true,
-          occurredAt: true,
-          status: true,
-          source: true,
-          createdByUserId: true,
-          voidedAt: true,
-          voidReason: true,
-          voidedByUserId: true,
-          reversalOfTransactionId: true,
-          createdAt: true,
-          updatedAt: true,
-          account: { select: { id: true, name: true, type: true } },
-          category: { select: { id: true, name: true, type: true } },
-          event: { select: { id: true, name: true, status: true } },
-          createdBy: {
-            select: {
-              user: {
-                select: { id: true, name: true, email: true, avatarStorageKey: true },
-              },
+  // Fetch all accounts once in parallel with independent dashboard queries (Hop 1),
+  // then compute current balances and period summary reusing those accounts (Hop 2).
+  const [allAccounts, cashflow, expenseByCategory, recentRows] = await Promise.all([
+    prisma.cashAccount.findMany({
+      where: { organizationId: ctx.organizationId },
+      orderBy: [{ isActive: "desc" }, { createdAt: "asc" }],
+      select: {
+        id: true,
+        name: true,
+        type: true,
+        openingBalance: true,
+        openingDate: true,
+        isActive: true,
+      },
+    }),
+    getCashflowSeries(ctx, { ...query, granularity: "day" }),
+    getCategoryBreakdown(ctx, { ...query, type: "EXPENSE" }),
+    prisma.cashTransaction.findMany({
+      where: { organizationId: ctx.organizationId },
+      orderBy: [{ occurredAt: "desc" }, { createdAt: "desc" }],
+      take: 8,
+      select: {
+        id: true,
+        organizationId: true,
+        accountId: true,
+        categoryId: true,
+        eventId: true,
+        type: true,
+        amount: true,
+        quantity: true,
+        unit: true,
+        description: true,
+        occurredAt: true,
+        status: true,
+        source: true,
+        createdByUserId: true,
+        voidedAt: true,
+        voidReason: true,
+        voidedByUserId: true,
+        reversalOfTransactionId: true,
+        createdAt: true,
+        updatedAt: true,
+        account: { select: { id: true, name: true, type: true } },
+        category: { select: { id: true, name: true, type: true } },
+        event: { select: { id: true, name: true, status: true } },
+        createdBy: {
+          select: {
+            user: {
+              select: { id: true, name: true, email: true, avatarStorageKey: true },
             },
           },
-          attachments: {
-            orderBy: { createdAt: "asc" },
-            select: {
-              id: true,
-              kind: true,
-              originalName: true,
-              mimeType: true,
-              sizeBytes: true,
-              createdAt: true,
-            },
-          },
-          reversedBy: { select: { id: true } },
         },
-      }),
-    ]);
+        attachments: {
+          orderBy: { createdAt: "asc" },
+          select: {
+            id: true,
+            kind: true,
+            originalName: true,
+            mimeType: true,
+            sizeBytes: true,
+            createdAt: true,
+          },
+        },
+        reversedBy: { select: { id: true } },
+      },
+    }),
+  ]);
+
+  const [balances, summary] = await Promise.all([
+    getOrganizationBalances(ctx.organizationId, {
+      includeInactive: false,
+      accounts: allAccounts,
+    }),
+    getPeriodSummary(ctx, query, { accounts: allAccounts }),
+  ]);
 
   return {
     organization: {

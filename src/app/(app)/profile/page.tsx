@@ -73,8 +73,7 @@ export default function ProfilePage() {
         },
       });
       toast("Profil pribadi berhasil diperbarui.", "success");
-      await loadProfile();
-      await refreshMe();
+      await Promise.all([loadProfile(), refreshMe()]);
     } catch (err) {
       toast(err instanceof Error ? err.message : "Gagal menyimpan profil.", "error");
     } finally {
@@ -152,7 +151,13 @@ export default function ProfilePage() {
             <div className="relative mb-4 h-28 w-28 overflow-hidden rounded-2xl border border-[#FACC15]/35 bg-[#18181C]">
               {profile.hasAvatar && !avatarFailed ? (
                 <img
-                  src={`/api/v1/me/avatar?v=${avatarVersion}`}
+                  src={
+                    profile.avatarUrl
+                      ? avatarVersion > 0
+                        ? `${profile.avatarUrl}-${avatarVersion}`
+                        : profile.avatarUrl
+                      : `/api/v1/me/avatar?v=${avatarVersion}`
+                  }
                   alt={profile.name}
                   className="h-full w-full object-cover"
                   onError={() => setAvatarFailed(true)}

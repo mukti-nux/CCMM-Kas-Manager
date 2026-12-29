@@ -1,8 +1,23 @@
-import type { Prisma, PrismaClient, TransactionStatus, TransactionType } from "@prisma/client";
+import type {
+  CashAccountType,
+  Prisma,
+  PrismaClient,
+  TransactionStatus,
+  TransactionType,
+} from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { addMoney, formatMoneyString, type MoneyInput, subMoney, toDecimal } from "@/lib/money";
 
 type DbClient = PrismaClient | Prisma.TransactionClient;
+
+export interface CashAccountBalanceInput {
+  id: string;
+  name: string;
+  type: CashAccountType;
+  openingBalance: MoneyInput | { toString(): string };
+  openingDate: Date;
+  isActive: boolean;
+}
 
 export interface BalanceTransactionRow {
   type: TransactionType;
@@ -73,19 +88,35 @@ export async function getAccountBalance(
   amount: string;
   currency: string;
 }> {
-  const account = await db.cashAccount.findFirst({
-    where: {
-      id: accountId,
-      organizationId,
-    },
-    select: {
-      id: true,
-      openingBalance: true,
-      organization: {
-        select: { currency: true },
+  const occurredAtFilter = options.before ? { occurredAt: { lt: options.before } } : {};
+
+  const [account, grouped] = await Promise.all([
+    db.cashAccount.findFirst({
+      where: {
+        id: accountId,
+        organizationId,
       },
-    },
-  });
+      select: {
+        id: true,
+        openingBalance: true,
+        organization: {
+          select: { currency: true },
+        },
+      },
+    }),
+    db.cashTransaction.groupBy({
+      by: ["type"],
+      where: {
+        organizationId,
+        accountId,
+        status: "POSTED",
+        ...occurredAtFilter,
+      },
+      _sum: {
+        amount: true,
+      },
+    }),
+  ]);
 
   if (!account) {
     return {
@@ -97,21 +128,6 @@ export async function getAccountBalance(
       currency: options.currency ?? "IDR",
     };
   }
-
-  const occurredAtFilter = options.before ? { occurredAt: { lt: options.before } } : {};
-
-  const grouped = await db.cashTransaction.groupBy({
-    by: ["type"],
-    where: {
-      organizationId,
-      accountId,
-      status: "POSTED",
-      ...occurredAtFilter,
-    },
-    _sum: {
-      amount: true,
-    },
-  });
 
   let totalIncome = toDecimal(0);
   let totalExpense = toDecimal(0);
@@ -140,38 +156,49 @@ export async function getAccountBalance(
 
 export async function getOrganizationBalances(
   organizationId: string,
-  options: { before?: Date; includeInactive?: boolean } = {},
+  options: {
+    before?: Date;
+    includeInactive?: boolean;
+    accounts?: readonly CashAccountBalanceInput[];
+  } = {},
   db: DbClient = prisma
 ) {
-  const accounts = await db.cashAccount.findMany({
-    where: {
-      organizationId,
-      ...(options.includeInactive ? {} : { isActive: true }),
-    },
-    orderBy: [{ isActive: "desc" }, { createdAt: "asc" }],
-    select: {
-      id: true,
-      name: true,
-      type: true,
-      openingBalance: true,
-      openingDate: true,
-      isActive: true,
-    },
-  });
-
   const occurredAtFilter = options.before ? { occurredAt: { lt: options.before } } : {};
 
-  const grouped = await db.cashTransaction.groupBy({
-    by: ["accountId", "type"],
-    where: {
-      organizationId,
-      status: "POSTED",
-      ...occurredAtFilter,
-    },
-    _sum: {
-      amount: true,
-    },
-  });
+  const [accounts, grouped] = await Promise.all([
+    options.accounts
+      ? Promise.resolve(
+          options.includeInactive
+            ? options.accounts
+            : options.accounts.filter((a) => a.isActive)
+        )
+      : db.cashAccount.findMany({
+          where: {
+            organizationId,
+            ...(options.includeInactive ? {} : { isActive: true }),
+          },
+          orderBy: [{ isActive: "desc" }, { createdAt: "asc" }],
+          select: {
+            id: true,
+            name: true,
+            type: true,
+            openingBalance: true,
+            openingDate: true,
+            isActive: true,
+          },
+        }),
+    db.cashTransaction.groupBy({
+      by: ["accountId", "type"],
+      where: {
+        organizationId,
+        status: "POSTED",
+        ...occurredAtFilter,
+      },
+      _sum: {
+        amount: true,
+      },
+    }),
+  ]);
 
   const incomeByAccount = new Map<string, string>();
   const expenseByAccount = new Map<string, string>();

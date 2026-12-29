@@ -1,4 +1,4 @@
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import {
   DeleteObjectCommand,
   DeleteObjectsCommand,
@@ -39,6 +39,14 @@ export interface StorageObjectResult {
   body: Uint8Array;
   contentType: string;
   contentLength?: number;
+  etag?: string;
+}
+
+export interface StorageObjectStreamResult {
+  stream: ReadableStream<Uint8Array>;
+  contentType: string;
+  contentLength?: number;
+  etag?: string;
 }
 
 /**
@@ -51,10 +59,21 @@ export interface ObjectStorageAdapter {
     key: string;
     body: Uint8Array;
     contentType: string;
+    cacheControl?: string;
   }): Promise<{ key: string }>;
   getObject(key: string): Promise<StorageObjectResult>;
+  getObjectStream(key: string): Promise<StorageObjectStreamResult>;
   deleteObject(key: string): Promise<void>;
   deleteByPrefix(prefix: string): Promise<{ deletedCount: number }>;
+}
+
+/**
+ * Returns a short, deterministic version token derived from an immutable storage key.
+ * Safe to use in `?v=` query strings for immutable cache busting.
+ */
+export function extractStorageKeyVersion(key?: string | null): string | null {
+  if (!key) return null;
+  return createHash("sha256").update(key).digest("hex").slice(0, 12);
 }
 
 /**
@@ -175,6 +194,9 @@ const unconfiguredAdapter: ObjectStorageAdapter = {
   async getObject() {
     throw createStorageNotConfiguredError();
   },
+  async getObjectStream() {
+    throw createStorageNotConfiguredError();
+  },
   async deleteObject() {
     throw createStorageNotConfiguredError();
   },
@@ -218,13 +240,14 @@ export function getStorageAdapter(): ObjectStorageAdapter {
   return {
     isConfigured: true,
 
-    async putObject({ key, body, contentType }) {
+    async putObject({ key, body, contentType, cacheControl }) {
       await client.send(
         new PutObjectCommand({
           Bucket: bucket,
           Key: key,
           Body: body,
           ContentType: contentType,
+          ...(cacheControl ? { CacheControl: cacheControl } : {}),
         })
       );
       return { key };
@@ -249,6 +272,41 @@ export function getStorageAdapter(): ObjectStorageAdapter {
           body: bytes,
           contentType: res.ContentType || "application/octet-stream",
           contentLength: res.ContentLength ?? bytes.byteLength,
+          etag: res.ETag,
+        };
+      } catch (err) {
+        if (err instanceof AppError) throw err;
+        const name = (err as { name?: string })?.name;
+        if (name === "NoSuchKey" || name === "NotFound") {
+          throw new AppError(
+            ERROR_CODES.RESOURCE_NOT_FOUND,
+            "File tidak ditemukan di storage."
+          );
+        }
+        throw err;
+      }
+    },
+
+    async getObjectStream(key) {
+      try {
+        const res = await client.send(
+          new GetObjectCommand({
+            Bucket: bucket,
+            Key: key,
+          })
+        );
+        if (!res.Body) {
+          throw new AppError(
+            ERROR_CODES.RESOURCE_NOT_FOUND,
+            "File tidak ditemukan di storage."
+          );
+        }
+        const stream = res.Body.transformToWebStream() as ReadableStream<Uint8Array>;
+        return {
+          stream,
+          contentType: res.ContentType || "application/octet-stream",
+          contentLength: res.ContentLength,
+          etag: res.ETag,
         };
       } catch (err) {
         if (err instanceof AppError) throw err;

@@ -1,18 +1,10 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { BarChart3, Download, Loader2 } from "lucide-react";
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
 import { cn } from "@/lib/cn";
-import { apiFetch, downloadCsv } from "@/components/api-client";
+import { apiFetch, downloadCsv, isAbortError } from "@/components/api-client";
 import { useOrg } from "@/components/org-context";
 import type {
   ReportCategoryItem,
@@ -30,7 +22,15 @@ import {
   TypeBadge,
   useToast,
 } from "@/components/ui";
-import { formatRupiah } from "@/lib/money";
+import { formatRupiah } from "@/lib/format-money";
+
+const ReportsCategoryChart = dynamic(
+  () => import("@/components/reports-charts").then((m) => m.ReportsCategoryChart),
+  {
+    ssr: false,
+    loading: () => <Skeleton className="h-[220px] w-full" />,
+  }
+);
 
 function getDefaultPeriod() {
   const now = new Date();
@@ -47,69 +47,139 @@ export default function ReportsPage() {
   const { activeOrgId } = useOrg();
   const { toast } = useToast();
 
-  const defaults = getDefaultPeriod();
+  const [defaults] = useState(getDefaultPeriod);
   const [from, setFrom] = useState(defaults.from);
   const [to, setTo] = useState(defaults.to);
+  const [appliedFrom, setAppliedFrom] = useState(defaults.from);
+  const [appliedTo, setAppliedTo] = useState(defaults.to);
   const [tab, setTab] = useState<"daily" | "monthly">("daily");
 
   const [summary, setSummary] = useState<ReportSummaryData | null>(null);
   const [daily, setDaily] = useState<ReportSeriesItem[]>([]);
   const [monthly, setMonthly] = useState<ReportSeriesItem[]>([]);
+  const [monthlyLoadedKey, setMonthlyLoadedKey] = useState<string | null>(null);
+  const [monthlyLoading, setMonthlyLoading] = useState(false);
   const [categories, setCategories] = useState<ReportCategoryItem[]>([]);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
 
-  const loadReports = useCallback(async () => {
-    if (!activeOrgId) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const qs = new URLSearchParams({ from, to }).toString();
-      const [sum, day, mon, cat] = await Promise.all([
-        apiFetch<ReportSummaryData>(
-          `/api/v1/organizations/${activeOrgId}/reports/summary?${qs}`
-        ),
-        apiFetch<ReportSeriesItem[] | { series?: ReportSeriesItem[]; items?: ReportSeriesItem[] }>(
-          `/api/v1/organizations/${activeOrgId}/reports/daily?${qs}`
-        ),
-        apiFetch<ReportSeriesItem[] | { series?: ReportSeriesItem[]; items?: ReportSeriesItem[] }>(
-          `/api/v1/organizations/${activeOrgId}/reports/monthly?${qs}`
-        ),
-        apiFetch<ReportCategoryItem[] | { items?: ReportCategoryItem[]; type?: "INCOME" | "EXPENSE" }>(
-          `/api/v1/organizations/${activeOrgId}/reports/categories?${qs}`
-        ),
-      ]);
-      setSummary(sum);
-      setDaily(Array.isArray(day) ? day : day?.series ?? day?.items ?? []);
-      setMonthly(Array.isArray(mon) ? mon : mon?.series ?? mon?.items ?? []);
-      const catList = Array.isArray(cat) ? cat : cat?.items ?? [];
-      setCategories(
-        catList.map((c) => ({
-          ...c,
-          type: c.type ?? (!Array.isArray(cat) ? cat?.type : undefined) ?? "EXPENSE",
-        }))
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal memuat laporan keuangan.");
-    } finally {
-      setLoading(false);
-    }
-  }, [activeOrgId, from, to]);
+  const reportAbortRef = useRef<AbortController | null>(null);
+  const monthlyAbortRef = useRef<AbortController | null>(null);
+
+  const periodKey = activeOrgId ? `${activeOrgId}:${appliedFrom}:${appliedTo}` : null;
+
+  const loadReports = useCallback(
+    async (externalSignal?: AbortSignal) => {
+      if (!activeOrgId) return;
+      let signal = externalSignal;
+      if (!signal) {
+        reportAbortRef.current?.abort();
+        const controller = new AbortController();
+        reportAbortRef.current = controller;
+        signal = controller.signal;
+      }
+
+      setLoading(true);
+      setError(null);
+      setMonthly([]);
+      setMonthlyLoadedKey(null);
+      try {
+        const qs = new URLSearchParams({ from: appliedFrom, to: appliedTo }).toString();
+        const [sum, day, cat] = await Promise.all([
+          apiFetch<ReportSummaryData>(
+            `/api/v1/organizations/${activeOrgId}/reports/summary?${qs}`,
+            { signal }
+          ),
+          apiFetch<ReportSeriesItem[] | { series?: ReportSeriesItem[]; items?: ReportSeriesItem[] }>(
+            `/api/v1/organizations/${activeOrgId}/reports/daily?${qs}`,
+            { signal }
+          ),
+          apiFetch<ReportCategoryItem[] | { items?: ReportCategoryItem[]; type?: "INCOME" | "EXPENSE" }>(
+            `/api/v1/organizations/${activeOrgId}/reports/categories?${qs}`,
+            { signal }
+          ),
+        ]);
+        if (signal.aborted) return;
+        setSummary(sum);
+        setDaily(Array.isArray(day) ? day : day?.series ?? day?.items ?? []);
+        const catList = Array.isArray(cat) ? cat : cat?.items ?? [];
+        setCategories(
+          catList.map((c) => ({
+            ...c,
+            type: c.type ?? (!Array.isArray(cat) ? cat?.type : undefined) ?? "EXPENSE",
+          }))
+        );
+      } catch (err) {
+        if (isAbortError(err) || signal.aborted) return;
+        setError(err instanceof Error ? err.message : "Gagal memuat laporan keuangan.");
+      } finally {
+        if (!signal.aborted) {
+          setLoading(false);
+        }
+      }
+    },
+    [activeOrgId, appliedFrom, appliedTo]
+  );
 
   useEffect(() => {
-    void loadReports();
+    const controller = new AbortController();
+    reportAbortRef.current?.abort();
+    reportAbortRef.current = controller;
+    void loadReports(controller.signal);
+    return () => controller.abort();
   }, [loadReports]);
+
+  useEffect(() => {
+    if (tab !== "monthly" || !activeOrgId || !periodKey || monthlyLoadedKey === periodKey) {
+      return;
+    }
+    monthlyAbortRef.current?.abort();
+    const controller = new AbortController();
+    monthlyAbortRef.current = controller;
+    setMonthlyLoading(true);
+
+    const qs = new URLSearchParams({ from: appliedFrom, to: appliedTo }).toString();
+    apiFetch<ReportSeriesItem[] | { series?: ReportSeriesItem[]; items?: ReportSeriesItem[] }>(
+      `/api/v1/organizations/${activeOrgId}/reports/monthly?${qs}`,
+      { signal: controller.signal }
+    )
+      .then((mon) => {
+        if (controller.signal.aborted) return;
+        setMonthly(Array.isArray(mon) ? mon : mon?.series ?? mon?.items ?? []);
+        setMonthlyLoadedKey(periodKey);
+      })
+      .catch((err) => {
+        if (isAbortError(err) || controller.signal.aborted) return;
+        toast(err instanceof Error ? err.message : "Gagal memuat rekap bulanan.", "error");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setMonthlyLoading(false);
+        }
+      });
+
+    return () => controller.abort();
+  }, [tab, activeOrgId, appliedFrom, appliedTo, periodKey, monthlyLoadedKey, toast]);
+
+  const handleApplyPeriod = () => {
+    if (from === appliedFrom && to === appliedTo) {
+      void loadReports();
+      return;
+    }
+    setAppliedFrom(from);
+    setAppliedTo(to);
+  };
 
   const handleExport = async () => {
     if (!activeOrgId) return;
     setExporting(true);
     try {
-      const qs = new URLSearchParams({ from, to }).toString();
+      const qs = new URLSearchParams({ from: appliedFrom, to: appliedTo }).toString();
       await downloadCsv(
         `/api/v1/organizations/${activeOrgId}/transactions/export?${qs}`,
-        `laporan-${from}-sd-${to}.csv`
+        `laporan-${appliedFrom}-sd-${appliedTo}.csv`
       );
       toast("Ekspor CSV periode berhasil diunduh.", "success");
     } catch (err) {
@@ -165,7 +235,7 @@ export default function ReportsPage() {
             onChange={(e) => setTo(e.target.value)}
           />
         </div>
-        <Button size="sm" onClick={() => void loadReports()}>
+        <Button size="sm" onClick={handleApplyPeriod}>
           Terapkan Periode
         </Button>
       </Card>
@@ -247,7 +317,13 @@ export default function ReportsPage() {
                 </div>
               </div>
 
-              {activeSeries.length === 0 ? (
+              {tab === "monthly" && monthlyLoading ? (
+                <div className="space-y-3 p-5">
+                  {Array.from({ length: 4 }).map((_, i) => (
+                    <Skeleton key={i} className="h-9 w-full" />
+                  ))}
+                </div>
+              ) : activeSeries.length === 0 ? (
                 <div className="p-5">
                   <EmptyState
                     icon={<BarChart3 className="h-5 w-5" />}
@@ -302,50 +378,7 @@ export default function ReportsPage() {
                 <EmptyState title="Belum ada rekap kategori" />
               ) : (
                 <>
-                  <div className="h-[220px] w-full">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart
-                        data={catChartData}
-                        layout="vertical"
-                        margin={{ top: 0, right: 12, left: 0, bottom: 0 }}
-                      >
-                        <CartesianGrid strokeDasharray="3 3" stroke="#242429" horizontal={false} />
-                        <XAxis
-                          type="number"
-                          tick={{ fill: "#71717A", fontSize: 10, fontFamily: "var(--font-mono)" }}
-                          axisLine={false}
-                          tickLine={false}
-                        />
-                        <YAxis
-                          type="category"
-                          dataKey="name"
-                          width={100}
-                          tick={{ fill: "#A1A1AA", fontSize: 11 }}
-                          axisLine={false}
-                          tickLine={false}
-                        />
-                        <Tooltip
-                          cursor={{ fill: "rgba(250,204,21,0.06)" }}
-                          content={({ active, payload }) => {
-                            if (!active || !payload?.length) return null;
-                            const d = payload[0]?.payload as {
-                              name: string;
-                              raw: string;
-                            };
-                            return (
-                              <div className="rounded-lg border border-[#32323A] bg-[#0B0B0E] px-3 py-2 text-xs shadow-xl">
-                                <p className="font-medium text-zinc-200">{d.name}</p>
-                                <p className="mt-0.5 font-mono text-[#FACC15] tabular-nums">
-                                  {formatRupiah(d.raw)}
-                                </p>
-                              </div>
-                            );
-                          }}
-                        />
-                        <Bar dataKey="value" fill="#FACC15" radius={[0, 4, 4, 0]} maxBarSize={18} />
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
+                  <ReportsCategoryChart data={catChartData} />
 
                   <div className="mt-4 divide-y divide-[#1D1D22] border-t border-[#242429] pt-2">
                     {categories.map((c, idx) => (

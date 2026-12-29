@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import {
   ArrowDownLeft,
@@ -12,18 +13,8 @@ import {
   TrendingUp,
   Wallet,
 } from "lucide-react";
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
-import { apiFetch, formatDateId, formatShortId } from "@/components/api-client";
+import { apiFetch, formatDateId, formatShortId, isAbortError } from "@/components/api-client";
 import { useOrg } from "@/components/org-context";
-import { TransactionModal } from "@/components/transaction-modal";
 import type {
   AccountType,
   CashAccountItem,
@@ -42,7 +33,20 @@ import {
   StatusBadge,
   TypeBadge,
 } from "@/components/ui";
-import { formatRupiah, toDecimal } from "@/lib/money";
+import { formatRupiah, isNegativeAmount } from "@/lib/format-money";
+
+const DashboardCashflowChart = dynamic(
+  () => import("@/components/dashboard-charts").then((m) => m.DashboardCashflowChart),
+  {
+    ssr: false,
+    loading: () => <Skeleton className="h-[280px] w-full" />,
+  }
+);
+
+const TransactionModal = dynamic(
+  () => import("@/components/transaction-modal").then((m) => m.TransactionModal),
+  { ssr: false }
+);
 
 function AccountIcon({ type }: { type: AccountType }) {
   if (type === "BANK") return <Landmark className="h-4 w-4 text-[#FACC15]" />;
@@ -58,33 +62,75 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const activeOrgIdRef = useRef(activeOrgId);
+  activeOrgIdRef.current = activeOrgId;
 
-  const loadDashboard = useCallback(async () => {
+  const loadDashboard = useCallback(
+    async (externalSignal?: AbortSignal) => {
+      if (!activeOrgId) return;
+      let signal = externalSignal;
+      if (!signal) {
+        abortRef.current?.abort();
+        const controller = new AbortController();
+        abortRef.current = controller;
+        signal = controller.signal;
+      }
+
+      setLoading(true);
+      setError(null);
+      try {
+        const dash = await apiFetch<DashboardData>(
+          `/api/v1/organizations/${activeOrgId}/dashboard`,
+          { signal }
+        );
+        if (signal.aborted) return;
+        setData(dash);
+      } catch (err) {
+        if (isAbortError(err) || signal.aborted) return;
+        setError(err instanceof Error ? err.message : "Gagal memuat ringkasan dashboard.");
+      } finally {
+        if (!signal.aborted) {
+          setLoading(false);
+        }
+      }
+    },
+    [activeOrgId]
+  );
+
+  const loadModalMetadata = useCallback(async () => {
     if (!activeOrgId) return;
-    setLoading(true);
-    setError(null);
+    const requestedOrgId = activeOrgId;
     try {
-      const [dash, accs, cats] = await Promise.all([
-        apiFetch<DashboardData>(`/api/v1/organizations/${activeOrgId}/dashboard`),
+      const [accs, cats] = await Promise.all([
         apiFetch<CashAccountItem[] | { items: CashAccountItem[] }>(
-          `/api/v1/organizations/${activeOrgId}/accounts`
+          `/api/v1/organizations/${requestedOrgId}/accounts`
         ),
         apiFetch<CategoryItem[] | { items: CategoryItem[] }>(
-          `/api/v1/organizations/${activeOrgId}/categories`
+          `/api/v1/organizations/${requestedOrgId}/categories`
         ),
       ]);
-      setData(dash);
+      if (activeOrgIdRef.current !== requestedOrgId) return;
       setAccounts(Array.isArray(accs) ? accs : accs?.items ?? []);
       setCategories(Array.isArray(cats) ? cats : cats?.items ?? []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal memuat ringkasan dashboard.");
-    } finally {
-      setLoading(false);
+    } catch {
+      // modal handles empty account list gracefully
     }
   }, [activeOrgId]);
 
+  const openTransactionModal = useCallback(() => {
+    setModalOpen(true);
+    void loadModalMetadata();
+  }, [loadModalMetadata]);
+
   useEffect(() => {
-    void loadDashboard();
+    setAccounts([]);
+    setCategories([]);
+    const controller = new AbortController();
+    abortRef.current?.abort();
+    abortRef.current = controller;
+    void loadDashboard(controller.signal);
+    return () => controller.abort();
   }, [loadDashboard]);
 
   if (loading) {
@@ -139,7 +185,7 @@ export default function DashboardPage() {
   const monthlyExpense = data.periodSummary?.totalExpense ?? data.monthlyExpense ?? "0";
   const netCashflow = data.periodSummary?.netCashflow ?? data.netCashflow ?? "0";
   const currency = data.organization?.currency ?? data.periodSummary?.currency ?? data.currency ?? "IDR";
-  const netIsPositive = !toDecimal(netCashflow).isNegative();
+  const netIsPositive = !isNegativeAmount(netCashflow);
 
   return (
     <div className="space-y-6">
@@ -149,7 +195,7 @@ export default function DashboardPage() {
         description={`Posisi kas dan arus ledger untuk ${activeMembership?.organization.name ?? "organisasi"}`}
         actions={
           canWriteFinance ? (
-            <Button onClick={() => setModalOpen(true)}>
+            <Button onClick={openTransactionModal}>
               <Plus className="h-4 w-4" />
               Catat Transaksi
             </Button>
@@ -301,73 +347,7 @@ export default function DashboardPage() {
               description="Grafik arus kas akan tampil setelah ada transaksi POSTED."
             />
           ) : (
-            <div className="h-[280px] w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={chartData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#242429" vertical={false} />
-                  <XAxis
-                    dataKey="label"
-                    tick={{ fill: "#71717A", fontSize: 11, fontFamily: "var(--font-mono)" }}
-                    axisLine={{ stroke: "#242429" }}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    tick={{ fill: "#71717A", fontSize: 11, fontFamily: "var(--font-mono)" }}
-                    axisLine={false}
-                    tickLine={false}
-                    width={54}
-                    tickFormatter={(v: number) =>
-                      v >= 1_000_000
-                        ? `${(v / 1_000_000).toFixed(1)}jt`
-                        : v >= 1_000
-                        ? `${Math.round(v / 1_000)}rb`
-                        : String(v)
-                    }
-                  />
-                  <Tooltip
-                    cursor={{ fill: "rgba(250, 204, 21, 0.06)" }}
-                    content={({ active, payload, label }) => {
-                      if (!active || !payload?.length) return null;
-                      const row = payload[0]?.payload as {
-                        incomeRaw: string;
-                        expenseRaw: string;
-                      };
-                      return (
-                        <div className="rounded-lg border border-[#32323A] bg-[#0B0B0E]/95 px-3 py-2 shadow-2xl">
-                          <p className="mb-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-[#FACC15]">
-                            {label}
-                          </p>
-                          <div className="space-y-1 font-mono text-xs tabular-nums">
-                            <p className="flex items-center justify-between gap-4 text-[#4ADE80]">
-                              <span>Masuk</span>
-                              <span>{formatRupiah(row.incomeRaw)}</span>
-                            </p>
-                            <p className="flex items-center justify-between gap-4 text-[#FB7185]">
-                              <span>Keluar</span>
-                              <span>{formatRupiah(row.expenseRaw)}</span>
-                            </p>
-                          </div>
-                        </div>
-                      );
-                    }}
-                  />
-                  <Bar
-                    dataKey="incomeValue"
-                    name="Masuk"
-                    fill="#22C55E"
-                    radius={[4, 4, 0, 0]}
-                    maxBarSize={28}
-                  />
-                  <Bar
-                    dataKey="expenseValue"
-                    name="Keluar"
-                    fill="#F43F5E"
-                    radius={[4, 4, 0, 0]}
-                    maxBarSize={28}
-                  />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
+            <DashboardCashflowChart data={chartData} />
           )}
         </Card>
 
@@ -446,7 +426,7 @@ export default function DashboardPage() {
               description="Catat pemasukan atau pengeluaran pertama Anda."
               action={
                 canWriteFinance ? (
-                  <Button size="sm" onClick={() => setModalOpen(true)}>
+                  <Button size="sm" onClick={openTransactionModal}>
                     <Plus className="h-3.5 w-3.5" />
                     Catat Transaksi
                   </Button>
@@ -520,7 +500,7 @@ export default function DashboardPage() {
         )}
       </Card>
 
-      {activeOrgId && (
+      {activeOrgId && modalOpen && (
         <TransactionModal
           open={modalOpen}
           onClose={() => setModalOpen(false)}

@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { SignIn } from "@clerk/nextjs";
 import { MuktilabsCredit } from "@/components/muktilabs-credit";
-import { BrandMark } from "@/components/ui";
+import { BrandMark } from "@/components/ui-static";
 
 export default function LoginPage() {
   return (

@@ -5,6 +5,7 @@ import { cookies } from "next/headers";
 import { prisma } from "@/lib/db";
 import { AppError, ERROR_CODES } from "@/lib/errors";
 import { isDevLoginAllowed } from "@/lib/env";
+import { extractStorageKeyVersion } from "@/lib/storage";
 
 export const SESSION_COOKIE_NAME = "ccmm_session";
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
@@ -42,6 +43,8 @@ export interface AuthMembershipSummary {
     timezone: string;
     hasLogo: boolean;
     hasFavicon: boolean;
+    logoVersion: string | null;
+    faviconVersion: string | null;
   };
 }
 
@@ -175,6 +178,15 @@ export async function getSessionPayload(request?: Request): Promise<SessionPaylo
     return null;
   }
   return verifySessionToken(token);
+}
+
+/**
+ * Verifies the local HMAC session cookie without hitting the database.
+ * Returns the verified userId if a valid local session cookie is present, else null.
+ */
+export async function getLocalSessionUserId(request?: Request): Promise<string | null> {
+  const session = await getSessionPayload(request);
+  return session?.userId ?? null;
 }
 
 async function resolveClerkUser(): Promise<AuthUser | null> {
@@ -353,6 +365,10 @@ export async function getUserWithMemberships(userId: string): Promise<{
         timezone: m.organization.timezone,
         hasLogo: Boolean(m.organization.logoStorageKey),
         hasFavicon: Boolean(m.organization.faviconStorageKey),
+        logoVersion: extractStorageKeyVersion(m.organization.logoStorageKey),
+        faviconVersion: extractStorageKeyVersion(
+          m.organization.faviconStorageKey ?? m.organization.logoStorageKey
+        ),
       },
     })),
   };

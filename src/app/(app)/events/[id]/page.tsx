@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
@@ -12,9 +13,8 @@ import {
   Plus,
   Share2,
 } from "lucide-react";
-import { apiFetch, formatDateId, formatShortId } from "@/components/api-client";
+import { apiFetch, formatDateId, formatShortId, isAbortError } from "@/components/api-client";
 import { useOrg } from "@/components/org-context";
-import { TransactionModal } from "@/components/transaction-modal";
 import type {
   CashAccountItem,
   CategoryItem,
@@ -35,7 +35,12 @@ import {
   TypeBadge,
   useToast,
 } from "@/components/ui";
-import { formatRupiah, toDecimal } from "@/lib/money";
+import { formatRupiah, isNegativeAmount } from "@/lib/format-money";
+
+const TransactionModal = dynamic(
+  () => import("@/components/transaction-modal").then((m) => m.TransactionModal),
+  { ssr: false }
+);
 
 export default function EventDetailPage() {
   const params = useParams<{ id: string }>();
@@ -60,37 +65,79 @@ export default function EventDetailPage() {
   const [shareError, setShareError] = useState<string | null>(null);
   const [createdShareUrl, setCreatedShareUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const activeOrgIdRef = useRef(activeOrgId);
+  activeOrgIdRef.current = activeOrgId;
 
-  const loadDetail = useCallback(async () => {
-    if (!activeOrgId || !eventId) return;
-    setLoading(true);
-    setError(null);
+  const loadDetail = useCallback(
+    async (externalSignal?: AbortSignal) => {
+      if (!activeOrgId || !eventId) return;
+      let signal = externalSignal;
+      if (!signal) {
+        abortRef.current?.abort();
+        const controller = new AbortController();
+        abortRef.current = controller;
+        signal = controller.signal;
+      }
+
+      setLoading(true);
+      setError(null);
+      try {
+        const ev = await apiFetch<EventDetail & { event?: EventDetail }>(
+          `/api/v1/organizations/${activeOrgId}/events/${eventId}`,
+          { signal }
+        );
+        if (signal.aborted) return;
+        const resolved = ev.event
+          ? { ...ev.event, summary: ev.summary, transactions: ev.transactions }
+          : ev;
+        setDetail(resolved);
+        setShareTitle(`Laporan ${resolved.name}`);
+      } catch (err) {
+        if (isAbortError(err) || signal.aborted) return;
+        setError(err instanceof Error ? err.message : "Gagal memuat detail event.");
+      } finally {
+        if (!signal.aborted) {
+          setLoading(false);
+        }
+      }
+    },
+    [activeOrgId, eventId]
+  );
+
+  const loadModalMetadata = useCallback(async () => {
+    if (!activeOrgId) return;
+    const requestedOrgId = activeOrgId;
     try {
-      const [ev, accs, cats] = await Promise.all([
-        apiFetch<EventDetail & { event?: EventDetail }>(
-          `/api/v1/organizations/${activeOrgId}/events/${eventId}`
-        ),
+      const [accs, cats] = await Promise.all([
         apiFetch<CashAccountItem[] | { items: CashAccountItem[] }>(
-          `/api/v1/organizations/${activeOrgId}/accounts`
+          `/api/v1/organizations/${requestedOrgId}/accounts`
         ),
         apiFetch<CategoryItem[] | { items: CategoryItem[] }>(
-          `/api/v1/organizations/${activeOrgId}/categories`
+          `/api/v1/organizations/${requestedOrgId}/categories`
         ),
       ]);
-      const resolved = ev.event ? { ...ev.event, summary: ev.summary, transactions: ev.transactions } : ev;
-      setDetail(resolved);
-      setShareTitle(`Laporan ${resolved.name}`);
+      if (activeOrgIdRef.current !== requestedOrgId) return;
       setAccounts(Array.isArray(accs) ? accs : accs?.items ?? []);
       setCategories(Array.isArray(cats) ? cats : cats?.items ?? []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal memuat detail event.");
-    } finally {
-      setLoading(false);
+    } catch {
+      // modal handles empty account list gracefully
     }
-  }, [activeOrgId, eventId]);
+  }, [activeOrgId]);
+
+  const openTxModal = useCallback(() => {
+    setTxModalOpen(true);
+    void loadModalMetadata();
+  }, [loadModalMetadata]);
 
   useEffect(() => {
-    void loadDetail();
+    setAccounts([]);
+    setCategories([]);
+    const controller = new AbortController();
+    abortRef.current?.abort();
+    abortRef.current = controller;
+    void loadDetail(controller.signal);
+    return () => controller.abort();
   }, [loadDetail]);
 
   const handleCreateShareLink = async (e: React.FormEvent) => {
@@ -167,7 +214,7 @@ export default function EventDetailPage() {
   const budget = detail.summary?.budget ?? detail.budget ?? null;
   const remaining = detail.summary?.remainingBudget ?? detail.remainingBudget ?? null;
   const txCount = detail.summary?.transactionCount ?? detail.transactions?.length ?? 0;
-  const remainingNeg = remaining !== null && toDecimal(remaining).isNegative();
+  const remainingNeg = remaining !== null && isNegativeAmount(remaining);
 
   return (
     <div className="space-y-6">
@@ -199,7 +246,7 @@ export default function EventDetailPage() {
                 </Button>
               )}
               {canWriteFinance && (
-                <Button onClick={() => setTxModalOpen(true)}>
+                <Button onClick={openTxModal}>
                   <Plus className="h-4 w-4" />
                   Catat Belanja
                 </Button>
@@ -320,7 +367,7 @@ export default function EventDetailPage() {
         )}
       </Card>
 
-      {activeOrgId && (
+      {activeOrgId && txModalOpen && (
         <TransactionModal
           open={txModalOpen}
           onClose={() => setTxModalOpen(false)}
